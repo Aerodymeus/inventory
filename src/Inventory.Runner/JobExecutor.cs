@@ -109,8 +109,10 @@ namespace Inventory.Runner
                         else
                         {
                             reached = true;
+                            var startedUtc = DateTime.UtcNow;
                             Write(progress, new ProgressEvent { Kind = ProgressKind.StepStarted, Step = i, Text = step.Name });
                             stepResult = Prepare(i, step, progress) ?? DispatchWithRetries(i, step, progress, result);
+                            stepResult.StartedUtc = startedUtc;
                             // Die restlichen Schritte übernimmt der Server in einem Folgejob, sobald der Rechner wieder da ist.
                             if (step.Type == StepType.Reboot && stepResult.Status == StepStatus.Succeeded && i + 1 < manifest.Steps.Count)
                                 result.ResumeFromStep = i + 1;
@@ -355,6 +357,12 @@ namespace Inventory.Runner
                     {
                         job.Inventory = InventoryCollector.Collect();
                         return string.Join(Environment.NewLine, job.Inventory.Warnings);
+                    });
+                case StepType.EventLog:
+                    return RunInProcess(index, step, progress, () =>
+                    {
+                        job.Events = EventLogCollector.Collect(step.EventQuery ?? new EventQuery());
+                        return EventLogCollector.Describe(job.Events);
                     });
                 case StepType.FileCopy:
                     return RunInProcess(index, step, progress, () => CopyFiles(step));

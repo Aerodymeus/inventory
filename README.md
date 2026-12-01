@@ -29,7 +29,7 @@ Every feature below comes with a picture of the page that belongs to it. The pic
   [Ready-made packages](#ready-made-packages)
 - [Deploying a package](#deploying-a-package) · [Pilot group first](#pilot-group-first) ·
   [Schedules and required deployments](#schedules-and-required-deployments) ·
-  [Remote command and remote access](#remote-command-and-remote-access)
+  [Remote command and remote access](#remote-command-and-remote-access) · [Event logs](#event-logs)
 - [Saved reports](#saved-reports) · [Alerts and notification channels](#alerts-and-notification-channels) ·
   [Licence counting](#licence-counting) · [Microsoft licensing](#microsoft-licensing) · [Audit trail](#audit-trail)
 
@@ -379,6 +379,26 @@ collection; a selection in the computer list comes along. It reaches the compute
 them, or with any stored ones chosen for this run ([as the credentials user](#account-for-agentless-access)). Per
 computer the *Remote access* menu offers Remote Assistance, shadowing a session, Remote Desktop and TeamViewer/AnyDesk
 ([details](#remote-access)).
+
+### Event logs
+
+![Event logs of a computer](docs/screenshots/en/computer-events.png)
+
+On the computer page, operators read the Windows event logs on request (tab *Events*): System and Application by
+default, also Setup, the Security log (administrators only) or any channel such as
+`Microsoft-Windows-PowerShell/Operational`, filtered by level, period, source, event ID and text. The runner reads them
+on the computer, over SMB, WinRM or the agent like every job, so no extra firewall rule is needed, and nothing is stored.
+The result is filtered and searched without a new query: levels as chips with their counts, a search over source, ID
+and text, sortable columns, and a click on a row shows the whole message.
+
+![Event logs of a deployment](docs/screenshots/en/deployment-events.png)
+
+On a deployment, the tab *Events* reads the target computers for the time of their installation, from 5 to 60 minutes
+before until as long after, each by its own clock. A timeline counts the events from the start of the installation;
+the target computers above it show their errors and warnings and filter with a click, and one selected computer shows
+its steps on the timeline. Each target computer also links to its own events during the installation. The API
+(`POST /api/computers/<id>/events`) and the MCP tool `query_event_log` (also with a deployment) run the same query, for
+questions like "which errors did deployment 39 leave in the event logs".
 
 ### Saved reports
 
@@ -1249,7 +1269,7 @@ an unexpected one is a 500 with a `requestId` that finds the matching entry in t
 
 | Area | Endpoints |
 |---|---|
-| Computers | create, query, delete, check reachability, wake (Wake-on-LAN), inventory scan, installed software, hardware details, RDP file, run command or PowerShell script |
+| Computers | create, query, delete, check reachability, wake (Wake-on-LAN), inventory scan, installed software, hardware details, RDP file, run command or PowerShell script, read the event logs (`POST /api/computers/<id>/events`) |
 | Packages | list, create, change, delete; add, change, move and delete steps; upload and delete files (`curl -T setup.msi …/api/packages/<id>/files/setup.msi`); set the detection (`detection`, `verifyAfterInstall`) and read name, version and product code of an uploaded MSI (`…/api/packages/<id>/msi/setup.msi`) |
 | Deployments | start (also with a pilot group), list, query progress per computer, cancel, release the computers waiting for the pilot group |
 | Collections | list, create, change, delete; add and remove members of static collections; maintenance window per collection (`maintenanceWindow`) and the default window (`/api/settings/maintenance-window`) |
@@ -1280,7 +1300,7 @@ of required schedules stay, because the schedule recognises by them where the pa
 Inventory has a built-in [MCP](https://modelcontextprotocol.io) server, so AI assistants such as Claude (Claude Code,
 Claude Desktop), GitHub Copilot in VS Code or other MCP clients can work with the inventory directly. Ask, for example,
 "which servers are missing security updates", "who still has Java 8", "give me three contiguous free IPs in Servers and
-reserve them for the new SQL cluster", or "scan PC-0815".
+reserve them for the new SQL cluster", "scan PC-0815", or "which errors did deployment 39 leave in the event logs".
 
 An administrator switches it on under *Settings → AI assistants (MCP)*; it is off until then. The endpoint is
 `https://<server>/mcp` (Streamable HTTP). Clients sign in with an [API token](#api) (`Authorization: Bearer inv_…`),
@@ -1289,7 +1309,7 @@ and the token's role decides what the assistant may do:
 | Role | Tools |
 |---|---|
 | Viewer | search computers and their details, software on a computer, find software and who has it, missing updates, collections, packages, deployments, network devices, IP subnets and their addresses, the Windows Update policy of a computer with its GPOs, virtualization hosts with their VMs (which ESXi, XCP-ng or Hyper-V host a VM runs on, also VMs without an agent), Microsoft licensing |
-| Operator | additionally: scan, check reachability, wake computers; deploy packages and cancel deployments; create packages and add files to them; run a script on computers (`deploy_script`); find free IPs, reserve and release them; start the IP and device scans; read the audit log |
+| Operator | additionally: scan, check reachability, wake computers; deploy packages and cancel deployments; create packages and add files to them; run a script on computers (`deploy_script`); read the event logs of computers or of the target computers of a deployment during their installation (`query_event_log`, the Security log only with an administrator token); find free IPs, reserve and release them; start the IP and device scans; read the audit log |
 
 **Packages from an assistant need a person.** Packages created over MCP (`create_package`, `deploy_script`) are named
 `MCP: …`, marked as created by an AI assistant and never approved. The assistant can add files to them – downloaded by

@@ -64,6 +64,8 @@ namespace Inventory.Contracts
         public bool AlreadyInstalled { get; set; }
         /// <summary>Gefüllt, wenn der Job einen Inventar-Scan enthielt.</summary>
         public InventoryData? Inventory { get; set; }
+        /// <summary>Gefüllt, wenn der Job einen <see cref="StepType.EventLog"/>-Schritt enthielt.</summary>
+        public EventLogData? Events { get; set; }
         /// <summary>true = der angemeldete Benutzer hat den Start verschoben (<see cref="UserPrompt"/>); es wurde nichts ausgeführt.</summary>
         public bool DeferredByUser { get; set; }
 
@@ -80,5 +82,10 @@ namespace Inventory.Contracts
         public string Output { get; set; } = "";
         public string? Error { get; set; }
         public double DurationSeconds { get; set; }
+        /// <summary>
+        /// Beginn des Schritts nach der Uhr des Rechners, wie die Zeiten seiner Ereignisprotokolle; null bei übersprungenen
+        /// Schritten und bei Runnern, die das noch nicht melden.
+        /// </summary>
+        public DateTime? StartedUtc { get; set; }
     }
 }

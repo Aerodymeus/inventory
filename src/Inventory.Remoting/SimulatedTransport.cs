@@ -58,6 +58,7 @@ public sealed class SimulatedTransport(TransportKind kind) : IRemoteTransport
                 continue;
             }
 
+            var startedUtc = DateTime.UtcNow;
             progress?.Report(new ProgressEvent { Kind = ProgressKind.StepStarted, Step = i, Text = step.Name });
             var lines = new List<string>
             {
@@ -80,7 +81,7 @@ public sealed class SimulatedTransport(TransportKind kind) : IRemoteTransport
             result.Steps.Add(new StepResult
             {
                 Index = i, Name = step.Name, Status = status, ExitCode = fails ? 1 : 0, Error = fails ? "Exitcode 1" : null,
-                Output = string.Join(Environment.NewLine, lines) + Environment.NewLine, DurationSeconds = 0.6,
+                Output = string.Join(Environment.NewLine, lines) + Environment.NewLine, DurationSeconds = 0.6, StartedUtc = startedUtc,
             });
             if (fails)
             {
@@ -91,6 +92,10 @@ public sealed class SimulatedTransport(TransportKind kind) : IRemoteTransport
             {
                 // Über eine IP-Adresse antwortet der simulierte Rechner, der dort zuletzt gesehen wurde.
                 result.Inventory = SimulatedInventory.Create(SimulatedHostProbe.MachineAt(target.Host) ?? target.Host);
+            }
+            else if (step.Type == StepType.EventLog)
+            {
+                result.Events = SimulatedEvents.Create(step.EventQuery ?? new EventQuery(), SimulatedHostProbe.MachineAt(target.Host) ?? target.Host, DateTime.UtcNow);
             }
             else if (step.Type == StepType.Reboot && i + 1 < job.Steps.Count)
             {
@@ -134,6 +139,7 @@ public sealed class SimulatedTransport(TransportKind kind) : IRemoteTransport
         StepType.Service => $"{step.ServiceAction} {step.ServiceName}",
         StepType.Uninstall => $"{step.ProductCode ?? step.SoftwareName} {step.Arguments}".Trim(),
         StepType.Sleep or StepType.Reboot => $"{step.Seconds} s",
+        StepType.EventLog => "event logs " + string.Join(", ", EventQueries.LogsOf(step.EventQuery ?? new EventQuery())),
         StepType.WindowsUpdate => step.UpdateKbIds.Count > 0 ? string.Join(", ", step.UpdateKbIds) : step.UpdateSecurityOnly ? "security updates" : "all updates",
         _ => step.Script.Split('\n')[0].Trim(),
     };
