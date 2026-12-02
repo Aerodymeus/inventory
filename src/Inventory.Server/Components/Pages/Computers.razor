@@ -16,6 +16,8 @@
 @inject Display Display
 @inject Access Access
 @inject UpdateInstaller Updates
+@inject Inventory.Server.Plugins.PluginActions PluginActions
+@inject AuthenticationStateProvider Authentication
 
 <PageTitle>@L["Computers"] – Inventory</PageTitle>
 
@@ -62,26 +64,32 @@
             }
         </MudSelect>
     }
-    <AdminOnly>
+    <Permitted Key="@Permissions.ComputersEdit">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">@L["Add"]</MudButton>
         <MudTooltip Text="@L["Import asset data (CSV)"]">
             <MudIconButton Icon="@Icons.Material.Filled.UploadFile" aria-label="@L["Import asset data (CSV)"]" OnClick="ImportAssetsAsync" />
         </MudTooltip>
-    </AdminOnly>
-    <OperatorOnly>
+    </Permitted>
+    <Permitted Key="@Permissions.ComputersScan">
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ManageSearch" Disabled="_busy" OnClick="ScanAsync">
             @(_selected.Count > 0 ? L["Scan ({0})", _selected.Count] : L["Scan all"])
         </MudButton>
-    </OperatorOnly>
-    <OperatorOnly>
+    </Permitted>
+    <Permitted Any="@ActionPermissions" Or="@_pluginActions">
         <MudMenu Label="@L["Actions"]" Variant="Variant.Outlined" EndIcon="@Icons.Material.Filled.KeyboardArrowDown" Disabled="_busy">
-            <MenuAction Icon="@Icons.Material.Filled.NetworkCheck" OnClick="ProbeAsync">
-                @(_selected.Count > 0 ? L["Check reachability of selection"] : L["Check reachability of all"])
-            </MenuAction>
-            <MenuAction Icon="@Icons.Material.Filled.PowerSettingsNew" Disabled="@(_selected.Count == 0)" OnClick="WakeAsync">@L["Wake (Wake-on-LAN)"]</MenuAction>
-            <MenuAction Icon="@Icons.Material.Filled.RocketLaunch" Disabled="@(_selected.Count == 0)" OnClick="DeployAsync">@L["Deploy package"]</MenuAction>
-            <AdminOnly>
+            <Permitted Key="@Permissions.ComputersScan">
+                <MenuAction Icon="@Icons.Material.Filled.NetworkCheck" OnClick="ProbeAsync">
+                    @(_selected.Count > 0 ? L["Check reachability of selection"] : L["Check reachability of all"])
+                </MenuAction>
+                <MenuAction Icon="@Icons.Material.Filled.PowerSettingsNew" Disabled="@(_selected.Count == 0)" OnClick="WakeAsync">@L["Wake (Wake-on-LAN)"]</MenuAction>
+            </Permitted>
+            <Permitted Key="@Permissions.DeployStart">
+                <MenuAction Icon="@Icons.Material.Filled.RocketLaunch" Disabled="@(_selected.Count == 0)" OnClick="DeployAsync">@L["Deploy package"]</MenuAction>
+            </Permitted>
+            <Permitted Key="@Permissions.RemoteCommand">
                 <MenuAction Icon="@Icons.Material.Filled.Terminal" Disabled="@(_selected.Count == 0)" OnClick="RunCommand">@L["Run command"]</MenuAction>
+            </Permitted>
+            <Permitted Key="@Permissions.ComputersMaintain">
                 <MenuAction Icon="@Icons.Material.Filled.SystemUpdateAlt" Disabled="@(_selected.Count == 0)" OnClick="@(() => OpenUpdatesAsync(securityOnly: false))">@L["Install pending updates"]</MenuAction>
                 <MenuAction Icon="@Icons.Material.Filled.Security" Disabled="@(_selected.Count == 0)" OnClick="@(() => OpenUpdatesAsync(securityOnly: true))">@L["Install pending security updates"]</MenuAction>
                 <MenuAction Icon="@Icons.Material.Filled.SystemUpdateAlt" Disabled="@(_selected.Count == 0)" OnClick="@(() => OpenUpdatesAsync(securityOnly: false, restart: false))">@L["Install pending updates without restart"]</MenuAction>
@@ -93,9 +101,9 @@
                     <MenuAction Icon="@Icons.Material.Filled.Extension" Disabled="@(_selected.Count == 0)" OnClick="InstallFrameworkAsync">@L["Install .NET Framework 4.8"]</MenuAction>
                 }
                 <MenuAction Icon="@Icons.Material.Filled.ConnectedTv" Disabled="@(_selected.Count == 0)" OnClick="InstallLauncherAsync">@L["Install remote access launcher"]</MenuAction>
-                <MenuAction Icon="@Icons.Material.Filled.Key" Disabled="@(_selected.Count == 0)" OnClick="SetCredentialsAsync">@L["Set credentials"]</MenuAction>
-            </AdminOnly>
-            <AdminOnly>
+                <AdminOnly><MenuAction Icon="@Icons.Material.Filled.Key" Disabled="@(_selected.Count == 0)" OnClick="SetCredentialsAsync">@L["Set credentials"]</MenuAction></AdminOnly>
+            </Permitted>
+            <Permitted Key="@Permissions.CollectionsEdit">
                 <MudDivider />
                 @foreach (var summary in _collections.Where(c => !c.Collection.IsDynamic))
                 {
@@ -110,12 +118,15 @@
                         @L["Remove from \"{0}\"", _activeCollection.Name]
                     </MenuAction>
                 }
+            </Permitted>
+            <Permitted Key="@Permissions.ComputersEdit">
                 <MudDivider />
                 <MenuAction Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(_selected.Count == 0)" OnClick="DeleteAsync">@L["Delete"]</MenuAction>
-            </AdminOnly>
+            </Permitted>
+            @* Die Einträge prüfen die Mindestrolle, die jedes Plugin für seine Aktionen festlegt. *@
             <PluginActionItems Divider="true" Disabled="@(_selected.Count == 0)" Targets="@(() => _selected.Select(c => c.Id).ToList())" />
         </MudMenu>
-    </OperatorOnly>
+    </Permitted>
 </MudStack>
 
 @if (_busy && _progressText is not null)
@@ -268,13 +279,13 @@
             <CellTemplate>
                 @if (!context.Item.IsMac)
                 {
-                    <OperatorOnly>
+                    <Permitted Key="@Permissions.RemoteAccess">
                         <RemoteAccessMenu Computer="context.Item" Compact="true" />
-                    </OperatorOnly>
+                    </Permitted>
                 }
-                <AdminOnly>
+                <Permitted Key="@Permissions.ComputersEdit">
                     <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@L["Edit"]" OnClick="@(() => EditAsync(context.Item))" /></MudTooltip>
-                </AdminOnly>
+                </Permitted>
             </CellTemplate>
         </TemplateColumn>
     </Columns>
@@ -364,6 +375,9 @@
     private bool _busy;
     private string? _progressText;
 
+    protected override async Task OnInitializedAsync() =>
+        _pluginActions = (await PluginActions.AvailableAsync((await Authentication.GetAuthenticationStateAsync()).User)).Count > 0;
+
     protected override Task OnParametersSetAsync() => ReloadAsync();
 
     private async Task ReloadAsync()
@@ -415,11 +429,18 @@
     /// <summary>Die Auswahl, sonst alle gerade angezeigten Rechner.</summary>
     private string NameOf(int id) => _computers.FirstOrDefault(c => c.Id == id)?.Name ?? $"#{id}";
 
+    /// <summary>Gibt es Plugin-Aktionen, die diese Anmeldung ausführen darf? Dann erscheint das Menü auch ohne eigene Funktion.</summary>
+    private bool _pluginActions;
+
+    /// <summary>Das Aktionsmenü erscheint, sobald einer seiner Einträge erlaubt ist.</summary>
+    private static readonly string[] ActionPermissions =
+        [Permissions.ComputersScan, Permissions.DeployStart, Permissions.RemoteCommand, Permissions.ComputersMaintain, Permissions.CollectionsEdit, Permissions.ComputersEdit];
+
     private List<int> TargetIds() => (_selected.Count > 0 ? _selected : _computers.Where(Matches)).Select(c => c.Id).ToList();
 
     private async Task ImportAssetsAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersEdit))
             return;
         var dialog = await Dialogs.ShowAsync<ImportAssetsDialog>(L["Import asset data (CSV)"], new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium });
         if (await dialog.Result is { Canceled: false, Data: true })
@@ -428,7 +449,7 @@
 
     private async Task AddAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersEdit))
             return;
         var dialog = await Dialogs.ShowAsync<AddComputersDialog>(L["Add computers"], new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Small });
         if (await dialog.Result is { Canceled: false, Data: string text })
@@ -450,6 +471,12 @@
             try
             {
                 var ids = added.Select(c => c.Id).ToHashSet();
+                if (!await Access.CanAsync(Permissions.ComputersScan))
+                {
+                    Snackbar.Add(L["{0} computers added.", added.Count], Severity.Success);
+                    await ReloadAsync();
+                    return;
+                }
                 await ComputerService.ProbeAsync(ids);
                 var all = await ComputerService.ListAsync();
                 var fresh = all.Where(c => ids.Contains(c.Id)).ToList();
@@ -474,12 +501,12 @@
 
     private async Task EditAsync(Computer computer)
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersEdit))
             return;
         var parameters = new DialogParameters<EditComputerDialog>
         {
             { d => d.Computer, computer },
-            { d => d.Credentials, await CredentialService.ListAsync() },
+            { d => d.Credentials, await Access.MayUseStoredCredentialsAsync() ? await CredentialService.ListAsync() : [] },
         };
         var dialog = await Dialogs.ShowAsync<EditComputerDialog>(computer.Name, parameters, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Small });
         if (await dialog.Result is { Canceled: false })
@@ -488,7 +515,7 @@
 
     private async Task WakeAsync()
     {
-        if (!await Access.DemandOperatorAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersScan))
             return;
         // Wer schon läuft, braucht kein Paket.
         var ids = _selected.Where(c => !c.IsOnline).Select(c => c.Id).ToList();
@@ -497,7 +524,7 @@
             Snackbar.Add(L["All selected computers are online."], Severity.Info);
             return;
         }
-        if (!await Access.DemandComputersAsync(ids, NameOf))
+        if (!await Access.DemandComputersAsync(Permissions.ComputersScan, ids, NameOf))
             return;
         var results = await WakeService.WakeAsync(ids);
         var sent = results.Where(r => r.Sent).ToList();
@@ -514,13 +541,13 @@
 
     private async Task ScanAsync()
     {
-        if (!await Access.DemandOperatorAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersScan))
             return;
         var ids = TargetIds();
         // Ohne Auswahl ("alle scannen") nur die Rechner des eigenen Bereichs; eine Auswahl muss ganz darin liegen.
         if (_selected.Count == 0 && await Access.AllowedComputersAsync() is { } allowed)
             ids = [.. ids.Where(allowed.Contains)];
-        else if (!await Access.DemandComputersAsync(ids, NameOf))
+        else if (!await Access.DemandComputersAsync(Permissions.ComputersScan, ids, NameOf))
             return;
         if (ids.Count == 0)
             return;
@@ -557,7 +584,7 @@
 
     private async Task ProbeAsync()
     {
-        if (!await Access.DemandOperatorAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersScan))
             return;
         var ids = TargetIds();
         _busy = true;
@@ -601,7 +628,7 @@
 
     private async Task InstallAgentAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandComputersAsync(Permissions.ComputersMaintain, _selected.Select(c => c.Id), NameOf))
             return;
         BuiltJob job;
         try
@@ -689,7 +716,7 @@
     /// <summary>Entfernt die Agenten der gewählten Rechner (Windows und Mac); Rechner ohne Agent bleiben unberührt.</summary>
     private async Task RemoveAgentsAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandComputersAsync(Permissions.ComputersMaintain, _selected.Select(c => c.Id), NameOf))
             return;
         var targets = _selected.Where(c => c.AgentKeyHash is not null).ToList();
         if (targets.Count == 0)
@@ -739,7 +766,7 @@
     /// </summary>
     private async Task InstallFrameworkAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandComputersAsync(Permissions.ComputersMaintain, _selected.Select(c => c.Id), NameOf))
             return;
         var targets = WindowsTargets();
         if (targets.Count == 0)
@@ -780,7 +807,7 @@
     /// <summary>Richtet auf den gewählten (Admin-)PCs den Starter ein, der Fernzugriffe direkt aus der Oberfläche öffnet.</summary>
     private async Task InstallLauncherAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandComputersAsync(Permissions.ComputersMaintain, _selected.Select(c => c.Id), NameOf))
             return;
         BuiltJob job;
         try
@@ -828,7 +855,7 @@
 
     private async Task AddToCollectionAsync(Collection collection)
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.CollectionsEdit))
             return;
         var added = await CollectionService.AddMembersAsync(collection.Id, _selected.Select(c => c.Id));
         await Audit.LogAsync(L["Collection members added"], $"{collection.Name}: {string.Join(", ", _selected.Select(c => c.Name))}");
@@ -838,7 +865,7 @@
 
     private async Task RemoveFromCollectionAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.CollectionsEdit))
             return;
         var removed = await CollectionService.RemoveMembersAsync(_activeCollection!.Id, _selected.Select(c => c.Id));
         await Audit.LogAsync(L["Collection members removed"], $"{_activeCollection.Name}: {string.Join(", ", _selected.Select(c => c.Name))}");
@@ -848,7 +875,7 @@
 
     private async Task DeleteAsync()
     {
-        if (!await Access.DemandAdminAsync())
+        if (!await Access.DemandAsync(Permissions.ComputersEdit))
             return;
         var count = _selected.Count;
         var confirmed = await Dialogs.ShowMessageBoxAsync(L["Delete computers"],
