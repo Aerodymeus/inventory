@@ -69,8 +69,8 @@ else
         <TemplateColumn CellStyle="width: 1%; white-space: nowrap">
             <CellTemplate>
                 <Permitted Key="@Permissions.CollectionsEdit">
-                    <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@L["Edit"]" OnClick="@(() => EditAsync(context.Item.Collection, context.Item.Collection.IsDynamic))" /></MudTooltip>
-                    <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@L["Delete"]" OnClick="@(() => DeleteAsync(context.Item.Collection))" /></MudTooltip>
+                    <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@($"{L["Edit"]} {context.Item.Collection.Name}")" OnClick="@(() => EditAsync(context.Item.Collection, context.Item.Collection.IsDynamic))" /></MudTooltip>
+                    <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"{L["Delete"]} {context.Item.Collection.Name}")" OnClick="@(() => DeleteAsync(context.Item.Collection))" /></MudTooltip>
                 </Permitted>
             </CellTemplate>
         </TemplateColumn>
@@ -132,8 +132,8 @@ else
                         <MudText Typo="Typo.body2" Color="Color.Secondary">(@item.Count)</MudText>
                         <MudSpacer />
                         <Permitted Key="@Permissions.CollectionsEdit">
-                            <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@L["Edit"]" OnClick="@(() => EditAsync(collection, collection.IsDynamic))" /></MudTooltip>
-                            <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@L["Delete"]" OnClick="@(() => DeleteAsync(collection))" /></MudTooltip>
+                            <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Class="tree-action" aria-label="@($"{L["Edit"]} {collection.Name}")" OnClick="@(() => EditAsync(collection, collection.IsDynamic))" /></MudTooltip>
+                            <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Class="tree-action" aria-label="@($"{L["Delete"]} {collection.Name}")" OnClick="@(() => DeleteAsync(collection))" /></MudTooltip>
                         </Permitted>
                     </MudStack>
                 </BodyContent>
