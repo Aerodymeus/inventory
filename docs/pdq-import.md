@@ -121,6 +121,7 @@ Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigen
    - ein anonymisierter XML-Auszug und eine daraus gebaute Test-SQLite. Beide Leser müssen dasselbe Zwischenmodell liefern.
    - Abgedeckt werden: jeder Schritttyp, Registry- und File-Bedingungen, eine OS-Liste, ein verschachteltes Paket, ein deaktivierter Schritt und eine Namenskollision, Ersetzen mit Rückgängig und Bibliothekstreffer.
 
-## Offene Entscheidungen
+## Bewusst nicht im Umfang
 
-- **Ziellisten (14):** Sind sie außerhalb des Umfangs, oder sollen daraus statische Sammlungen werden?
+- **Ziellisten (14):** Das sind gespeicherte Rechnerlisten für Deployments, sie entsprechen statischen Sammlungen. Sie haben nichts mit Paketen zu tun, und 14 Listen sind von Hand schnell angelegt.
+- Zeitpläne, Deployment-Historie, Zugangsdaten und das „Auto Download Archive“.
