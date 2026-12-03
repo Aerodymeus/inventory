@@ -146,6 +146,7 @@ builder.Services.AddScoped<ComputerScope>();
 builder.Services.AddScoped<Access>();
 builder.Services.AddScoped<GuidedTour>();
 builder.Services.AddScoped<Clipboard>();
+builder.Services.AddScoped<ViewSettings>();
 builder.Services.AddScoped<UpdateInstaller>();
 // Die Hilfe verweist in die README desselben Repositorys, aus dem auch die Updates kommen.
 builder.Services.AddSingleton(new HelpDocs(options.Update.Repository));
@@ -306,7 +307,13 @@ app.UseWhen(context => !ApiErrors.IsMachineRequest(context),
 
 app.UseAntiforgery();
 
-app.MapStaticAssets();
+// Manifest, Service Worker und App-Icons holt der Browser ohne Anmeldedaten; sie enthalten nichts Schützenswertes.
+string[] publicAssets = ["manifest.webmanifest", "sw.js", "img/icon-192.png", "img/icon-512.png"];
+app.MapStaticAssets().Add(endpoint =>
+{
+    if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route } && publicAssets.Contains(route.TrimStart('/')))
+        endpoint.Metadata.Add(new Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute());
+});
 // Jeder API-Endpunkt nennt seine Funktion (Seite „Berechtigungen“); lesende ohne eigene Angabe verlangen „Inventar lesen“.
 var endpoints = app.MapGroup("").ReadsRequireInventory();
 endpoints.MapComputerEndpoints();
