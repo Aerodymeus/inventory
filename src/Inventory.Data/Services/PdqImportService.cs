@@ -39,7 +39,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     private readonly IStringLocalizer L = localizer ?? PassthroughLocalizer.Instance;
 
     /// <param name="repository">Nur für den XML-Export: Wert von $(Repository). Die Datenbank kennt ihn selbst.</param>
-    public async Task<PdqPreview> ReadAsync(Stream file, string fileName, string? repository, CancellationToken ct = default)
+    /// <param name="copyFiles">Installer aus dem Repository in den Paketordner kopieren statt sie von der Freigabe zu starten.</param>
+    public async Task<PdqPreview> ReadAsync(Stream file, string fileName, string? repository, bool copyFiles = false, CancellationToken ct = default)
     {
         List<PdqImportItem> items;
         string? warning = null;
@@ -54,7 +55,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 var result = PdqDatabaseReader.Read(path, L);
                 repository = result.Repository;
                 warning = result.Warning;
-                items = PdqImporter.Map(result.Packages, repository, L);
+                items = PdqImporter.Map(result.Packages, repository, L, copyFiles);
             }
             finally
             {
@@ -66,7 +67,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             using var buffer = new MemoryStream();
             await file.CopyToAsync(buffer, ct);
             buffer.Position = 0;
-            items = PdqImporter.Map(PdqImporter.ReadXml(buffer, L), string.IsNullOrWhiteSpace(repository) ? null : repository.Trim(), L);
+            items = PdqImporter.Map(PdqImporter.ReadXml(buffer, L), string.IsNullOrWhiteSpace(repository) ? null : repository.Trim(), L, copyFiles);
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -189,6 +190,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 {
                     await packages.ReplaceAsync(row.Existing.Id, draft, ct);
                     ids[row.Item] = row.Existing.Id;
+                    await CopyFilesAsync(row, row.Existing.Id, errors, ct);
                     replaced++;
                     return;
                 }
@@ -197,6 +199,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
                 foreach (var step in draft.Steps)
                     await packages.SaveStepAsync(newPackage.Id, null, step.Definition, step.NestedPackageId, ct);
+                await CopyFilesAsync(row, newPackage.Id, errors, ct);
                 created++;
             }
             catch (Exception e) when (e is InvalidOperationException or DbUpdateException or RemoteException or HttpRequestException or IOException)
@@ -208,5 +211,29 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         foreach (var row in rows)
             await ImportRowAsync(row, []);
         return new PdqImportResult(created, replaced, fromLibrary, skipped, errors);
+    }
+
+    /// <summary>Der Server liest das PDQ-Repository mit seinem eigenen Konto; eine fehlende Datei wird gemeldet, der Rest kopiert.</summary>
+    private async Task CopyFilesAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
+    {
+        foreach (var file in row.Item.Files)
+        {
+            var source = file.Source.Replace('\\', Path.DirectorySeparatorChar);
+            try
+            {
+                var files = file.Directory
+                    ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Select(f => (Path: f, Relative: file.RelativePath + "\\" + Path.GetRelativePath(source, f).Replace('/', '\\')))
+                    : [(Path: source, Relative: file.RelativePath)];
+                foreach (var (path, relative) in files)
+                {
+                    await using var stream = File.OpenRead(path);
+                    await packages.Repository.SaveAsync(packageId, relative, stream, ct);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                errors.Add(L["{0}: {1} could not be copied: {2}", row.Name, file.Source, e.Message]);
+            }
+        }
     }
 }

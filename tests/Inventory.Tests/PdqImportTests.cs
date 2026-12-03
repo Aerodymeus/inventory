@@ -313,6 +313,38 @@ public class PdqImportTests
         }
     }
 
+    [Fact]
+    public async Task Import_can_copy_installers_into_the_package_repository()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        var pdqRepo = Directory.CreateTempSubdirectory("pdq-repo-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(pdqRepo, "Viewer"));
+            File.WriteAllText(Path.Combine(pdqRepo, "Viewer", "viewer.msi"), "msi");
+            File.WriteAllText(Path.Combine(pdqRepo, "Viewer", "settings.mst"), "mst");
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var import = new PdqImportService(db, packages, catalog);
+
+            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", pdqRepo, copyFiles: true);
+            var viewer = preview.Rows.Single(r => r.Item.Package.Name == "Viewer");
+            var install = viewer.Item.Package.Steps[0].Definition;
+            Assert.Equal((StepType.Install, @"Viewer\viewer.msi", "TRANSFORMS=settings.mst"), (install.Type, install.File, install.Arguments));
+
+            var result = await import.ImportAsync([viewer], new AuditActor("admin"));
+            Assert.Empty(result.Errors);
+            var id = (await packages.ListAsync()).Single().Id;
+            Assert.Equal([@"Viewer\settings.mst", @"Viewer\viewer.msi"], packages.Repository.List(id).Select(f => f.RelativePath));
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+            Directory.Delete(pdqRepo, recursive: true);
+        }
+    }
+
     /// <summary>Baut die Tabellen der PDQ-Datenbank (nur die gelesenen Spalten) aus dem Export nach.</summary>
     private static void BuildDatabase(string path, List<XElement> packages)
     {
