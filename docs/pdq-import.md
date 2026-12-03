@@ -14,6 +14,18 @@ Grundlage ist ein echter Export: PDQ Deploy 20.2.31.0 mit 387 Paketen, 45 Ordner
 
 Was beim Import fehlt (Message-Schritt, Registry-Wertvergleich, Trennung Client/Server, „Stop Deployment with Success“), fehlt in Inventory, nicht in der Quelle. Eine andere Quelle ändert daran nichts.
 
+### Abgleich mit einer echten `Database.db` (20.2.31.0)
+
+- Tabellen: `Packages` → `PackageDefinitions` → `PackageSteps` (`StepType`, `Sequence`, `ErrorMode`, `RunAs`, `IsEnabled`). Dazu je Typ eine Tabelle `InstallSteps`, `CommandSteps`, `PowerShellSteps`, `FileCopySteps`, `NestedPackageSteps`, `SleepSteps`, `RebootSteps`, `MessageSteps`. Bedingungen stehen in `PackageStepConditions` und je Typ in `PackageStepConditionOperatingSystem|Registry|File|LoggedOnUser|Collection|PowerShellVersion`. Die Werte haben dieselbe Schreibweise wie im XML.
+- Der Inhalt ist derselbe: Unter `Packages\` liegen 387 Pakete mit identischen Schrittzahlen. Dazu kommen 352 Pakete in `Auto Download Archive` (alte Bibliotheksversionen, nicht relevant) und 1 Paket unter `Private Packages`.
+- Was nur die Datenbank liefert:
+  - echte `PackageId`. Damit wird das doppelte `Packages\Moeschler\Neustart` (824 und 875) eindeutig. Das fehlende verschachtelte Ziel fehlt auch hier.
+  - der Wert von `$(Repository)` in `SystemVariables` (`\\SRV-PDQ\C$\…\Repository`)
+  - benutzerdefinierte Variablen (2, beide leer)
+- Korrektur zum XML: `Files` (zusätzliche Dateien wie `.mst`/`.iss`, 15 Install-Schritte) und die Bedingung `PowerShellVersion` (2×) stehen auch im XML, als Text. Sie müssen ebenfalls übernommen werden.
+
+Ergebnis: Die Datenbank bietet keinen nennenswerten Mehrwert gegenüber dem XML.
+
 Empfehlung: Das XML ist der Hauptweg. `Database.db` lohnt nur, wenn sich das Auflösen verschachtelter Pakete über Pfade als unzuverlässig erweist. Dann eine Kopie der Datenbank ansehen und nur lesend auf die Tabellen für Pakete und Schritte zugreifen.
 
 ## Aufbau des Exports
@@ -43,7 +55,7 @@ Wichtige Eigenheiten:
 
 | PDQ (Anzahl) | Inventory | Felder |
 |---|---|---|
-| Install (341) | `Install`; `Uninstall` bei `MsiOperation=Uninstall` (3) | `FileName` → `File`/`SourcePath`, `Parameters` → `Arguments`, `SuccessCodes` „0,1641,3010“ → Liste. `CustomCommandLine` (1×) → `Command`. `IncludeDirectory=true` (29×) bedeutet, dass der ganze Ordner mitkommt |
+| Install (341) | `Install`; `Uninstall` bei `MsiOperation=Uninstall` (3) | `FileName` → `File`/`SourcePath`, `Parameters` → `Arguments`, `SuccessCodes` „0,1641,3010“ → Liste. `CustomCommandLine` (1×) → `Command`. `IncludeDirectory=true` (29×) bedeutet, dass der ganze Ordner mitkommt. `Files` (Text, je Zeile eine Zusatzdatei wie `.mst`/`.iss`) sind weitere Dateien, die mitkommen müssen |
 | PowerShell (247) | `PowerShell` | `Script`, `SuccessCodes` |
 | Command (164) | `Command` | `Command` → `Script`, `SuccessCodes` |
 | FileCopy (66) | `FileCopy` | `Source` → `SourcePath`/`File`, `Target` → `Destination`. `Mode=Folder` mit `CopyAllFiles`/`IncludeSubFolders`/`FilePatternsText`: prüfen, ob `FileCopy` Ordner und Muster kann, sonst Warnung |
