@@ -134,3 +134,14 @@ Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `
 
 - **Ziellisten (14):** Das sind gespeicherte Rechnerlisten für Deployments, sie entsprechen statischen Sammlungen. Sie haben nichts mit Paketen zu tun, und 14 Listen sind von Hand schnell angelegt.
 - Zeitpläne, Deployment-Historie, Zugangsdaten und das „Auto Download Archive“.
+
+## Beim Testen prüfen
+
+- Installer direkt von der Freigabe: Leserechte des Computerkontos auf `\\srv-nas`, `\\SRV-PDQ\C$` u. a. (`C$` erlaubt Computerkonten meist nicht).
+- Mehrzeilige Befehle als temporäre `.cmd`: Umlaute (OEM-Codepage), Exitcode, Aufräumen; keine Zeile darf mit `'@` beginnen.
+- `Files` werden vorher ins Arbeitsverzeichnis kopiert: findet msiexec `TRANSFORMS=…mst` dort?
+- `msg.exe` aus dem Message-Schritt unter System, ohne angemeldeten Benutzer, auf Windows Home.
+- Endungen `.reg`, `.vbs`, `.appxbundle`, `.exe` mit Parametern auf einem echten Rechner.
+- 101 Betriebssystem-Bedingungen ohne Trennung Client/Server: Stichproben, ob der Versionsbereich passt.
+- Nicht auflösbare verschachtelte Pakete: Schritt muss beim Speichern entfallen (Schritt 4).
+- Die 2 Pakete, die sich zwischen XML und Datenbank unterscheiden (älterer Export?).
