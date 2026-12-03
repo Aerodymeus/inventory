@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Inventory.Contracts;
 using Inventory.Core.Model;
+using Microsoft.Extensions.Localization;
 
 namespace Inventory.Core.Pdq;
 
@@ -37,24 +38,24 @@ public static class PdqImporter
     public const string RepositoryVariable = "$(Repository)";
 
     /// <summary>Die Package-Elemente eines XML-Exports (Datei-Export oder PDQDeploy ExportPackages).</summary>
-    public static List<XElement> ReadXml(Stream xml)
+    public static List<XElement> ReadXml(Stream xml, IStringLocalizer L)
     {
-        var root = XDocument.Load(xml).Root ?? throw new InvalidDataException("Leere Datei.");
+        var root = XDocument.Load(xml).Root ?? throw new InvalidDataException(L["The file is empty."]);
         if (root.Name.LocalName != "AdminArsenal.Export" || (string?)root.Attribute("Code") != "PDQDeploy")
-            throw new InvalidDataException("Keine Exportdatei von PDQ Deploy.");
+            throw new InvalidDataException(L["Not an export file from PDQ Deploy."]);
         return root.Descendants("Package").ToList();
     }
 
     /// <summary>Übersetzt die Pakete und löst verschachtelte Pakete untereinander auf.</summary>
     /// <param name="repository">Wert von $(Repository), z. B. \\server\Repository; null = unbekannt.</param>
-    public static List<PdqImportItem> Map(IEnumerable<XElement> packages, string? repository)
+    public static List<PdqImportItem> Map(IEnumerable<XElement> packages, string? repository, IStringLocalizer L)
     {
-        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\'))).ToList();
-        Resolve(items);
+        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\'), L)).ToList();
+        Resolve(items, L);
         return items;
     }
 
-    private static void Resolve(List<PdqImportItem> items)
+    private static void Resolve(List<PdqImportItem> items, IStringLocalizer L)
     {
         var byId = items.Where(i => i.PdqId is not null).ToDictionary(i => i.PdqId!.Value);
         var byPath = items.GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
@@ -67,12 +68,12 @@ public static class PdqImporter
                     nested.Target = candidates[0];
                 else
                     item.Warnings.Add(candidates is { Count: > 1 }
-                        ? $"Verschachteltes Paket \"{nested.Path}\" ist mehrdeutig; der Schritt entfällt."
-                        : $"Verschachteltes Paket \"{nested.Path}\" fehlt; der Schritt entfällt.");
+                        ? L["Nested package \"{0}\" is ambiguous; the step is dropped.", nested.Path]
+                        : L["Nested package \"{0}\" is missing; the step is dropped.", nested.Path]);
             }
     }
 
-    private static PdqImportItem MapPackage(XElement p, string? repository)
+    private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L)
     {
         var path = V(p, "Path") ?? V(p, "Name") ?? "";
         var segments = path.Split('\\');
@@ -90,7 +91,7 @@ public static class PdqImporter
                 Description = V(p, "Description"),
             },
         };
-        var context = new Context(item.Warnings, repository, V(definition, "RunAs"),
+        var context = new Context(L, item.Warnings, repository, V(definition, "RunAs"),
             B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null);
         var packageConditions = definition.Element("Conditions")?.Elements("PackageStepCondition").ToList() ?? [];
 
@@ -103,7 +104,7 @@ public static class PdqImporter
             if (V(s, "IsEnabled") is "false" or "0")
                 continue;
             if (B(s, "IsPostStep"))
-                item.Warnings.Add($"\"{title}\": Nachschritt läuft nur am Ende, nicht nach einem Fehler.");
+                item.Warnings.Add(context.L["\"{0}\": post step only runs at the end, not after a failure.", title]);
 
             var step = MapStep(s, type, title, context);
             if (step is null)
@@ -115,7 +116,7 @@ public static class PdqImporter
             switch (V(s, "ErrorMode"))
             {
                 case "Continue": step.ContinueOnError = true; break;
-                case "StopDeploymentSuccess": item.Warnings.Add($"\"{title}\": \"Bei Fehler mit Erfolg beenden\" gibt es nicht; ein Fehler bricht ab."); break;
+                case "StopDeploymentSuccess": item.Warnings.Add(context.L["\"{0}\": \"stop deployment with success\" does not exist; an error aborts.", title]); break;
             }
             step.Conditions = Conditions(packageConditions, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
 
@@ -131,7 +132,7 @@ public static class PdqImporter
         return item;
     }
 
-    private sealed record Context(List<string> Warnings, string? Repository, string? RunAs, int? TimeoutSeconds)
+    private sealed record Context(IStringLocalizer L, List<string> Warnings, string? Repository, string? RunAs, int? TimeoutSeconds)
     {
         public string Expand(string? text)
         {
@@ -140,12 +141,12 @@ public static class PdqImporter
             if (text.Contains(RepositoryVariable, StringComparison.OrdinalIgnoreCase))
             {
                 if (Repository is null)
-                    Warn($"{RepositoryVariable} ist nicht angegeben: \"{text}\"");
+                    Warn(L["{0} is not given: \"{1}\"", RepositoryVariable, text]);
                 else
                     text = text.Replace(RepositoryVariable, Repository, StringComparison.OrdinalIgnoreCase);
             }
             foreach (Match variable in Regex.Matches(text, @"\$\([A-Za-z][A-Za-z0-9]*\)"))
-                Warn($"Variable {variable.Value} wird nicht ersetzt.");
+                Warn(L["Variable {0} is not replaced.", variable.Value]);
             return text;
         }
 
@@ -174,7 +175,7 @@ public static class PdqImporter
                     : new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + script, SuccessCodes = Codes(V(s, "SuccessCodes")) };
             case "PowerShell":
                 if (!string.IsNullOrWhiteSpace(V(s, "CustomCommandLine")))
-                    c.Warn($"\"{title}\": eigene PowerShell-Befehlszeile wird ignoriert.");
+                    c.Warn(c.L["\"{0}\": custom PowerShell command line is ignored.", title]);
                 return new JobStep { Type = StepType.PowerShell, Script = CopyFilesPowerShell(s, c) + c.Expand(V(s, "Script")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
             case "FileCopy":
                 return FileCopy(s, title, c);
@@ -182,19 +183,19 @@ public static class PdqImporter
                 return new JobStep { Type = StepType.Sleep, Seconds = int.TryParse(V(s, "Seconds"), out var seconds) ? seconds : 0 };
             case "Reboot":
                 if (B(s, "ShutdownOnly"))
-                    c.Warn($"\"{title}\": Herunterfahren statt Neustart gibt es nicht; der Rechner startet neu.");
+                    c.Warn(c.L["\"{0}\": shutdown instead of restart does not exist; the computer restarts.", title]);
                 return new JobStep { Type = StepType.Reboot, Script = V(s, "Message") ?? "" };
             case "Message":
             {
                 var wait = B(s, "WaitForUser") ? " /W" : "";
                 var time = int.TryParse(V(s, "ShowForSeconds"), out var show) && show > 0 ? $" /TIME:{show}" : "";
-                c.Warn($"\"{title}\": Meldung über msg.exe; das gibt es nicht in Windows Home.");
+                c.Warn(c.L["\"{0}\": message via msg.exe, which Windows Home does not have.", title]);
                 return new JobStep { Type = StepType.PowerShell, Script = $"msg.exe *{time}{wait} {Quote(V(s, "Message") ?? "")}", RunAs = StepRunAs.System };
             }
             case "NestedPackage":
                 return new JobStep { Type = StepType.Command };
             default:
-                c.Warn($"\"{title}\": Schritttyp {type} wird nicht unterstützt und entfällt.");
+                c.Warn(c.L["\"{0}\": step type {1} is not supported and is dropped.", title, type]);
                 return null;
         }
     }
@@ -214,7 +215,7 @@ public static class PdqImporter
             case ".reg": return $"reg.exe import {quoted}";
             case ".vbs": return $"cscript.exe //NoLogo {quoted}{extra}";
             case ".appx" or ".appxbundle" or ".msix" or ".msixbundle":
-                c.Warn($"\"{title}\": App-Paket wird für alle Benutzer bereitgestellt (Add-AppxProvisionedPackage).");
+                c.Warn(c.L["\"{0}\": app package is provisioned for all users (Add-AppxProvisionedPackage).", title]);
                 return $"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"Add-AppxProvisionedPackage -Online -PackagePath '{file.Replace("'", "''")}' -SkipLicense\"";
             default: return quoted + extra;
         }
@@ -241,7 +242,7 @@ public static class PdqImporter
         var source = c.Expand(V(s, "Source")).TrimEnd('\\');
         var target = c.Expand(V(s, "Target"));
         if (!B(s, "AllowOverwrite"))
-            c.Warn($"\"{title}\": vorhandene Dateien werden überschrieben.");
+            c.Warn(c.L["\"{0}\": existing files are overwritten.", title]);
         if (V(s, "Mode") != "Folder")
             return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target.TrimEnd('\\') + "\\" };
         if (B(s, "CopyAllFiles") && B(s, "IncludeSubFolders"))
@@ -264,7 +265,7 @@ public static class PdqImporter
         {
             case "LoggedOnUser": return StepRunAs.LoggedOnUser;
             case "Admin" or "AdminOnDesktop":
-                c.Warn($"\"{title}\": lief in PDQ als Deploy-Benutzer; hier als System. Bei Bedarf Zugangsdaten am Schritt hinterlegen.");
+                c.Warn(c.L["\"{0}\": ran as the deploy user in PDQ, here as System. Set credentials on the step if needed.", title]);
                 return StepRunAs.System;
             case "LocalSystem": return StepRunAs.System;
             default: return fallback;
@@ -300,7 +301,7 @@ public static class PdqImporter
             if (inner is null)
                 property.SetValue(result, outer);
             else if (!Equals(inner, outer))
-                c.Warn($"\"{title}\": Bedingung {property.Name} steht am Paket und am Schritt; die des Schritts gilt.");
+                c.Warn(c.L["\"{0}\": condition {1} is set on the package and the step; the step wins.", title, property.Name]);
         }
         return result.IsEmpty ? null : result;
     }
@@ -323,19 +324,19 @@ public static class PdqImporter
                     target.MinOsVersion = chosen[0].Version == "6.0" ? null : chosen[0].Version;
                     target.BelowOsVersion = range.SkipWhile(o => o != chosen[^1]).Skip(1).Select(o => o.Version).FirstOrDefault();
                 }
-                c.Warn($"\"{title}\": Betriebssysteme \"{string.Join(", ", names)}\" als Versionsbereich übernommen; Client und Server werden nicht unterschieden.");
+                c.Warn(c.L["\"{0}\": operating systems \"{1}\" taken over as a version range; client and server are not distinguished.", title, string.Join(", ", names)]);
                 break;
             case "LoggedOnUser":
                 switch (V(condition, "IsUserLoggedOn"))
                 {
                     case "AlwaysRun" or null: break;
                     case "LoggedOnUser": target.UserLoggedOn = true; break;
-                    case var other: c.Warn($"\"{title}\": Bedingung angemeldeter Benutzer \"{other}\" entfällt."); break;
+                    case var other: c.Warn(c.L["\"{0}\": logged-on user condition \"{1}\" is dropped.", title, other]); break;
                 }
                 break;
             case "Collection":
                 if (V(condition, "ConditionMode") is not ("None" or null))
-                    c.Warn($"\"{title}\": Bedingung PDQ-Inventory-Sammlung \"{V(condition, "InventoryCollectionName")}\" entfällt.");
+                    c.Warn(c.L["\"{0}\": PDQ Inventory collection condition \"{1}\" is dropped.", title, V(condition, "InventoryCollectionName") ?? ""]);
                 break;
             case "Registry":
                 var mode = V(condition, "ConditionMode");
@@ -345,9 +346,9 @@ public static class PdqImporter
                 var hive = V(condition, "Hive") switch { "HKEY_CURRENT_USER" => "HKCU", "HKEY_CLASSES_ROOT" => "HKCR", "HKEY_USERS" => "HKU", _ => "HKLM" };
                 if (mode == "Exists") target.RegistryKeyExists = $"{hive}\\{key}"; else target.RegistryKeyMissing = $"{hive}\\{key}";
                 if (!string.IsNullOrEmpty(V(condition, "ValueName")))
-                    c.Warn($"\"{title}\": Registry-Wert \"{V(condition, "ValueName")}\" wird nicht verglichen, nur der Schlüssel geprüft.");
+                    c.Warn(c.L["\"{0}\": registry value \"{1}\" is not compared, only the key is checked.", title, V(condition, "ValueName")!]);
                 if (B(condition, "MatchToWow6432"))
-                    c.Warn($"\"{title}\": Registry-Bedingung prüft die 64-Bit-Ansicht statt WOW6432Node.");
+                    c.Warn(c.L["\"{0}\": registry condition checks the 64-bit view instead of WOW6432Node.", title]);
                 break;
             case "File":
                 var fileMode = V(condition, "FileConditionMode");
@@ -356,14 +357,14 @@ public static class PdqImporter
                 var file = System.IO.Path.Combine(c.Expand(V(condition, "Directory")), V(condition, "Filename") ?? "");
                 if (fileMode == "Exists") target.FileExists = file; else target.FileMissing = file;
                 if (V(condition, "FileVersionCompare") is not ("NoMatch" or null) || V(condition, "ProductVersionCompare") is not ("NoMatch" or null) || B(condition, "IncludeSubDirectories"))
-                    c.Warn($"\"{title}\": Dateibedingung prüft nur, ob {file} existiert.");
+                    c.Warn(c.L["\"{0}\": file condition only checks whether {1} exists.", title, file]);
                 break;
             case "PowerShellVersion":
                 if (V(condition, "Version") is not ("All" or null))
-                    c.Warn($"\"{title}\": Bedingung PowerShell-Version entfällt.");
+                    c.Warn(c.L["\"{0}\": PowerShell version condition is dropped.", title]);
                 break;
             case var other:
-                c.Warn($"\"{title}\": Bedingung {other} wird nicht unterstützt und entfällt.");
+                c.Warn(c.L["\"{0}\": condition {1} is not supported and is dropped.", title, other ?? ""]);
                 break;
         }
     }

@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Localization;
 
 namespace Inventory.Data.Services;
 
@@ -15,7 +16,7 @@ public static class PdqDatabaseReader
 
     public sealed record Result(List<XElement> Packages, string? Repository, string? Warning);
 
-    public static Result Read(string path)
+    public static Result Read(string path, IStringLocalizer L)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
         db.Open();
@@ -27,11 +28,11 @@ public static class PdqDatabaseReader
         }
         catch (SqliteException)
         {
-            throw new InvalidDataException("Keine Datenbank von PDQ Deploy.");
+            throw new InvalidDataException(L["Not a PDQ Deploy database."]);
         }
         var warning = version?.StartsWith(TestedVersion + ".", StringComparison.Ordinal) == true
             ? null
-            : $"PDQ-Deploy-Datenbank Version {version ?? "unbekannt"}; geprüft ist {TestedVersion}. Bitte die Vorschau genau ansehen.";
+            : L["PDQ Deploy database version {0}; tested is {1}. Please check the preview closely.", version ?? "?", TestedVersion].Value;
         var repository = Scalar(db, "SELECT Value FROM SystemVariables WHERE Name = 'Repository'");
 
         var definitions = Rows(db, "SELECT * FROM PackageDefinitions").ToDictionary(r => Id(r, "PackageDefinitionId"));
@@ -80,7 +81,7 @@ public static class PdqDatabaseReader
     }
 
     private static string Sanitize(string name) =>
-        name.All(char.IsLetterOrDigit) ? name : throw new InvalidDataException($"Unerwarteter Typname \"{name}\".");
+        name.All(char.IsLetterOrDigit) ? name : throw new InvalidDataException($"Unexpected type name \"{name}\".");
 
     private static string? Scalar(SqliteConnection db, string sql)
     {
