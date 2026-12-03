@@ -75,7 +75,7 @@
                         }
                     </MudSelect>
                 </MudStack>
-                <MudTreeView T="string" Dense="true" ReadOnly="true">
+                <MudTreeView T="string" ReadOnly="true">
                     @TreeLevel("")
                 </MudTreeView>
             </MudStack>
@@ -223,7 +223,7 @@
                         }
                         @if (row.CatalogMatch is { } match)
                         {
-                            <MudSwitch @bind-Value="row.UseCatalog" Color="Color.Primary" Size="Size.Small" Label="@L["Use \"{0}\" from the package library", match.Name]" />
+                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Label="@L["Use \"{0}\" from the package library", match.Name]" />
                         }
                         else if (row.Item.Library)
                         {
