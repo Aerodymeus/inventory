@@ -55,13 +55,20 @@
                 </MudTreeView>
             </MudStack>
         }
+        @if (_busy)
+        {
+            <MudStack Spacing="1" Class="mt-2">
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                <MudText Typo="Typo.caption">@(_preview is null ? L["Reading …"] : L["Importing … Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open."])</MudText>
+            </MudStack>
+        }
         @if (_error is not null)
         {
             <MudAlert Severity="Severity.Error" Class="mt-2">@_error</MudAlert>
         }
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="@(() => MudDialog.Close(DialogResult.Ok(_result is not null)))">@(_result is null ? L["Cancel"] : L["Close"])</MudButton>
+        <MudButton Disabled="_busy" OnClick="@(() => MudDialog.Close(DialogResult.Ok(_result is not null)))">@(_result is null ? L["Cancel"] : L["Close"])</MudButton>
         @if (_preview is null)
         {
             <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_file is null || _busy)" OnClick="ReadAsync">@L["Preview"]</MudButton>

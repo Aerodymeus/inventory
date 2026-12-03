@@ -187,7 +187,7 @@ else
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        var dialog = await Dialogs.ShowAsync<ImportPdqDialog>(L["Import from PDQ Deploy"], new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.ExtraLarge, CloseOnEscapeKey = false });
+        var dialog = await Dialogs.ShowAsync<ImportPdqDialog>(L["Import from PDQ Deploy"], new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.ExtraLarge, CloseOnEscapeKey = false, BackdropClick = false, CloseButton = false });
         if (await dialog.Result is { Canceled: false, Data: true })
             _packages = await PackageService.ListAsync();
     }
