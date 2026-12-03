@@ -103,9 +103,9 @@ Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigen
    - `PdqDatabaseReader` mit `Microsoft.Data.Sqlite`, nur lesend, in `Inventory.Data` (dort ist SQLite schon referenziert)
 2. **`PdqMapper`:** Zwischenmodell → `Package` + Steps + Warnungen. Die Zuordnung steht in den Tabellen oben und gilt für beide Quellen.
 3. **Paketordner:** `Package.Folder` als Pfad-Text (`Bühring\Logging`), ohne Ordnertabelle. Der Baum entsteht aus dem Pfad, Zirkel sind dabei unmöglich. Die Paketliste bekommt eine umschaltbare Baumansicht wie die Sammlungen im Branch `feature/collection-tree-view` (Liste bleibt Standard, Ansicht und zugeklappte Knoten pro Browser gemerkt). Das erfordert eine Migration. Ist der Branch bis dahin in `main`, wird seine Baumkomponente wiederverwendet.
-4. **Seite „Aus PDQ importieren“** unter Pakete:
-   1. Quelle wählen: XML oder Datenbank-Kopie
-   2. Datei hochladen; nur bei XML zusätzlich `$(Repository)` angeben
+4. **Knopf „Aus PDQ importieren“** auf der Paketseite öffnet den Dialog `ImportPdqDialog` (Muster wie `ImportAssetsDialog`, breit bzw. Vollbild wegen der langen Vorschau):
+   1. Datei hochladen: `.xml` oder `.db`; die Quelle wird an der Datei erkannt, nicht extra gewählt
+   2. Nur bei XML zusätzlich `$(Repository)` angeben
    3. Vorschau als Baum nach PDQ-Ordnern mit Schrittanzahl und Warnungen, Auswahl per Checkbox
    4. Bei Namenskollision (mit bestehenden oder im selben Import doppelten Paketen) je Paket wählen: **Umbenennen** (Vorschlag „Name (2)“, editierbar), **Ersetzen** oder **Überspringen**. Dazu gibt es „für alle übernehmen“.
    5. Import
