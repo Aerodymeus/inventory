@@ -10498,4 +10498,10 @@
   <data name="{0}: nested package &quot;{1}&quot; was not imported; the step is dropped." xml:space="preserve">
     <value>{0}: eingebettetes Paket „{1}“ wurde nicht importiert; der Schritt entfällt.</value>
   </data>
+  <data name="Reading …" xml:space="preserve">
+    <value>Wird gelesen …</value>
+  </data>
+  <data name="Importing … Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open." xml:space="preserve">
+    <value>Wird importiert … Pakete aus der Paketbibliothek werden beim Hersteller heruntergeladen; das kann einige Minuten dauern. Bitte den Dialog geöffnet lassen.</value>
+  </data>
 </root>
