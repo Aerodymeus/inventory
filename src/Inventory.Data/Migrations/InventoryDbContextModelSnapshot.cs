@@ -2609,6 +2609,12 @@ namespace Inventory.Data.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<string>("ReplacedDefinition")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReplacedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("VerifyAfterInstall")
                         .HasColumnType("INTEGER");
 

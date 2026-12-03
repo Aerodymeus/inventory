@@ -10432,4 +10432,22 @@
   <data name="&quot;{0}&quot;: condition {1} is not supported and is dropped." xml:space="preserve">
     <value>„{0}“: Bedingung {1} wird nicht unterstützt und entfällt.</value>
   </data>
+  <data name="Packages from the package library cannot be replaced." xml:space="preserve">
+    <value>Pakete aus der Paketbibliothek lassen sich nicht ersetzen.</value>
+  </data>
+  <data name="Replaced by an import on {0}. Until the next approval the previous version can be restored." xml:space="preserve">
+    <value>Am {0} durch einen Import ersetzt. Bis zur nächsten Freigabe lässt sich der vorige Stand wiederherstellen.</value>
+  </data>
+  <data name="Restore previous version" xml:space="preserve">
+    <value>Vorigen Stand wiederherstellen</value>
+  </data>
+  <data name="Restore &quot;{0}&quot; to the version before the import? The imported steps are discarded." xml:space="preserve">
+    <value>„{0}“ auf den Stand vor dem Import zurücksetzen? Die importierten Schritte werden verworfen.</value>
+  </data>
+  <data name="Restore" xml:space="preserve">
+    <value>Wiederherstellen</value>
+  </data>
+  <data name="Package import undone" xml:space="preserve">
+    <value>Paketimport zurückgenommen</value>
+  </data>
 </root>
