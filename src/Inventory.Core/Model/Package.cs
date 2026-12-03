@@ -48,6 +48,13 @@ public class Package
     public bool IsAiGenerated => AiCreatedBy is not null;
 
     /// <summary>
+    /// Schattenkopie (JSON) des Stands vor dem letzten Ersetzen durch einen Import; lässt sich bis zur nächsten Freigabe
+    /// wiederherstellen und verschwindet mit ihr. null = nichts zum Zurücknehmen.
+    /// </summary>
+    public string? ReplacedDefinition { get; set; }
+    public DateTime? ReplacedUtc { get; set; }
+
+    /// <summary>
     /// Vor dem Start den angemeldeten Benutzer fragen; er darf <see cref="MaxDeferrals"/>-mal um <see cref="DeferMinutes"/>
     /// Minuten verschieben. Ist niemand angemeldet, läuft das Paket sofort.
     /// </summary>
