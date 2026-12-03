@@ -10450,4 +10450,52 @@
   <data name="Package import undone" xml:space="preserve">
     <value>Paketimport zurückgenommen</value>
   </data>
+  <data name="Either the XML export from PDQ Deploy (Export Package or PDQDeploy ExportPackages) or a copy of its database (Database.db from a backup, never the file of the running server)." xml:space="preserve">
+    <value>Entweder der XML-Export aus PDQ Deploy (Paket exportieren oder PDQDeploy ExportPackages) oder eine Kopie seiner Datenbank (Database.db aus einem Backup, nie die Datei des laufenden Servers).</value>
+  </data>
+  <data name="Import from PDQ Deploy" xml:space="preserve">
+    <value>Aus PDQ Deploy importieren</value>
+  </data>
+  <data name="Import from PDQ" xml:space="preserve">
+    <value>Aus PDQ importieren</value>
+  </data>
+  <data name="Name &quot;{0}&quot; is taken." xml:space="preserve">
+    <value>Name „{0}“ ist vergeben.</value>
+  </data>
+  <data name="On name conflicts for all" xml:space="preserve">
+    <value>Bei Namenskonflikten für alle</value>
+  </data>
+  <data name="PDQ library, no match" xml:space="preserve">
+    <value>PDQ-Bibliothek, kein Treffer</value>
+  </data>
+  <data name="Packages imported from PDQ Deploy" xml:space="preserve">
+    <value>Pakete aus PDQ Deploy importiert</value>
+  </data>
+  <data name="Rename" xml:space="preserve">
+    <value>Umbenennen</value>
+  </data>
+  <data name="Replace" xml:space="preserve">
+    <value>Ersetzen</value>
+  </data>
+  <data name="Skip" xml:space="preserve">
+    <value>Überspringen</value>
+  </data>
+  <data name="UNC path of the PDQ repository; installers are started from there. The computer accounts need read access." xml:space="preserve">
+    <value>UNC-Pfad des PDQ-Repositorys; die Installer starten von dort. Die Computerkonten brauchen Leserechte.</value>
+  </data>
+  <data name="Use &quot;{0}&quot; from the package library" xml:space="preserve">
+    <value>„{0}“ aus der Paketbibliothek verwenden</value>
+  </data>
+  <data name="{0} created, {1} replaced, {2} from the package library, {3} skipped. The packages taken over from PDQ are not approved yet." xml:space="preserve">
+    <value>{0} angelegt, {1} ersetzt, {2} aus der Paketbibliothek, {3} übersprungen. Die aus PDQ übernommenen Pakete sind noch nicht freigegeben.</value>
+  </data>
+  <data name="{0} of {1} packages selected, {2} with a name conflict." xml:space="preserve">
+    <value>{0} von {1} Paketen ausgewählt, {2} mit Namenskonflikt.</value>
+  </data>
+  <data name="{0} steps" xml:space="preserve">
+    <value>{0} Schritte</value>
+  </data>
+  <data name="{0}: nested package &quot;{1}&quot; was not imported; the step is dropped." xml:space="preserve">
+    <value>{0}: eingebettetes Paket „{1}“ wurde nicht importiert; der Schritt entfällt.</value>
+  </data>
 </root>
