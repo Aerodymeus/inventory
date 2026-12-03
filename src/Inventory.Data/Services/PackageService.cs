@@ -140,6 +140,22 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         return package;
     }
 
+    /// <summary>Ordnet das Paket in der Baumansicht ein; ändert nichts an der Ausführung, die Freigabe bleibt.</summary>
+    public async Task SetFolderAsync(int id, string? folder, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var package = await db.Packages.FindAsync([id], ct) ?? throw new KeyNotFoundException(L["Package {0} not found", id]);
+        package.Folder = NormalizeFolder(folder);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Ebenen getrimmt, leere entfernt, / wie \ als Trenner; nichts übrig = null.</summary>
+    public static string? NormalizeFolder(string? folder)
+    {
+        var levels = (folder ?? "").Split('\\', '/').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+        return levels.Length == 0 ? null : string.Join('\\', levels);
+    }
+
     /// <summary>Gibt das Paket zum Verteilen durch Operatoren und Zeitpläne frei.</summary>
     /// <exception cref="InvalidOperationException">Ein Paket ohne Schritte lässt sich nicht freigeben.</exception>
     public async Task ApproveAsync(int id, string user, CancellationToken ct = default)
