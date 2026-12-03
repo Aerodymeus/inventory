@@ -143,6 +143,7 @@
             <MudStack Spacing="3">
                 <MudTextField @bind-Value="_name" Label="@L["Name"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
                 <MudTextField @bind-Value="_version" Label="@L["Version"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_folder" Label="@L["Folder"]" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@L["Only for the tree view, levels separated by \\, e.g. Company\\Tools."]" />
                 <MudTextField @bind-Value="_description" Label="@L["Description"]" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" Sizing="InputSizing.Auto" MaxLines="12" />
                 <Permitted Key="@Permissions.PackagesEdit">
                     <div>
@@ -309,6 +310,7 @@
     private string _name = "";
     private string? _version;
     private string? _description;
+    private string? _folder;
     private List<Inventory.Data.RepositoryFile> _files = [];
     private bool _uploading;
     private bool _mayDeployUnapproved;
@@ -335,6 +337,7 @@
             _name = _package.Name;
             _version = _package.Version;
             _description = _package.Description;
+            _folder = _package.Folder;
             _askUser = _package.AskUser;
             _maxDeferrals = _package.MaxDeferrals;
             _deferMinutes = _package.DeferMinutes;
@@ -395,6 +398,7 @@
         {
             var before = $"{_package!.Name} {_package.Version}".Trim();
             await PackageService.SaveAsync(Id, _name, _version, _description);
+            await PackageService.SetFolderAsync(Id, _folder);
             var after = $"{_name.Trim()} {_version?.Trim()}".Trim();
             await Audit.LogAsync(L["Package changed"], before == after ? after : $"{before} → {after}");
             Snackbar.Add(L["Saved."], Severity.Success);
