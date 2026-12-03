@@ -24,9 +24,12 @@ Was beim Import fehlt (Message-Schritt, Registry-Wertvergleich, Trennung Client/
   - benutzerdefinierte Variablen (2, beide leer)
 - Korrektur zum XML: `Files` (zusätzliche Dateien wie `.mst`/`.iss`, 15 Install-Schritte) und die Bedingung `PowerShellVersion` (2×) stehen auch im XML, als Text. Sie müssen ebenfalls übernommen werden.
 
-Ergebnis: Die Datenbank bietet keinen nennenswerten Mehrwert gegenüber dem XML.
+Entscheidung: Beide Quellen werden angeboten, der Nutzer wählt.
 
-Empfehlung: Das XML ist der Hauptweg. `Database.db` lohnt nur, wenn sich das Auflösen verschachtelter Pakete über Pfade als unzuverlässig erweist. Dann eine Kopie der Datenbank ansehen und nur lesend auf die Tabellen für Pakete und Schritte zugreifen.
+- **XML-Export:** Standardweg. `$(Repository)` gibt der Nutzer an. Verschachtelte Pakete werden über den Pfad aufgelöst.
+- **Datenbank-Kopie:** Die Datei `Database.db` aus einem Backup wird hochgeladen. Sie wird nur lesend geöffnet, mit `Microsoft.Data.Sqlite` (schon vorhanden über EF Core), und danach gelöscht. Verschachtelte Pakete werden über `PackageId` aufgelöst, `$(Repository)` kommt aus `SystemVariables`. Gelesen werden nur die Tabellen für Pakete, Schritte, Bedingungen, Ordner und Variablen, niemals `Credentials`. Vor dem Lesen wird die Version in `DatabaseInfo` geprüft; bei einer unbekannten Schemaversion gibt es eine Warnung.
+
+Beide Leser erzeugen dasselbe Zwischenmodell. Zuordnung, Vorschau und Anlegen gibt es nur einmal.
 
 ## Aufbau des Exports
 
@@ -95,19 +98,26 @@ Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigen
 
 ## Umsetzung
 
-1. `PdqImporter` in `Inventory.Core`: ein reiner Parser mit `System.Xml.Linq`, ohne Datenbankzugriff. Er liefert je PDQ-Paket einen Entwurf (`Package` + Steps + Warnungen + PDQ-Pfad) und verwendet keine neue Abhängigkeit.
-2. Auflösen verschachtelter Pakete: Die Pakete werden in Abhängigkeitsreihenfolge angelegt. Ein fehlendes oder doppeltes Ziel ergibt eine Warnung, und der Schritt entfällt.
-3. Seite „Aus PDQ importieren“ unter Pakete:
-   - Datei hochladen und `$(Repository)` angeben
-   - Liste mit Ordnerpfad, Schrittanzahl und Warnungen; Auswahl per Checkbox
-   - Import
-   - Die Pakete werden nicht freigegeben (`ApprovedUtc = null`). Der PDQ-Pfad kommt in `Description`.
-4. Tests in `tests/` mit einem kleinen, anonymisierten Auszug des echten Exports: ein Paket je Schritttyp, dazu Registry- und File-Bedingungen, eine OS-Liste, ein verschachteltes Paket und ein deaktivierter Schritt.
+1. **Zwischenmodell** `PdqPackage` (Pfad, Schritte, Bedingungen, Ziel-ID bzw. Zielpfad bei verschachtelten Paketen) mit zwei Lesern:
+   - `PdqXmlReader` mit `System.Xml.Linq` in `Inventory.Core`
+   - `PdqDatabaseReader` mit `Microsoft.Data.Sqlite`, nur lesend, in `Inventory.Data` (dort ist SQLite schon referenziert)
+2. **`PdqMapper`:** Zwischenmodell → `Package` + Steps + Warnungen. Die Zuordnung steht in den Tabellen oben und gilt für beide Quellen.
+3. **Paketordner:** `Package.Folder` als Pfad-Text (`Bühring\Logging`), ohne Ordnertabelle. Der Baum entsteht aus dem Pfad, Zirkel sind dabei unmöglich. Die Paketliste bekommt eine umschaltbare Baumansicht wie die Sammlungen im Branch `feature/collection-tree-view` (Liste bleibt Standard, Ansicht und zugeklappte Knoten pro Browser gemerkt). Das erfordert eine Migration. Ist der Branch bis dahin in `main`, wird seine Baumkomponente wiederverwendet.
+4. **Seite „Aus PDQ importieren“** unter Pakete:
+   1. Quelle wählen: XML oder Datenbank-Kopie
+   2. Datei hochladen; nur bei XML zusätzlich `$(Repository)` angeben
+   3. Vorschau als Baum nach PDQ-Ordnern mit Schrittanzahl und Warnungen, Auswahl per Checkbox
+   4. Bei Namenskollision (mit bestehenden oder im selben Import doppelten Paketen) je Paket wählen: **Umbenennen** (Vorschlag „Name (2)“, editierbar), **Ersetzen** oder **Überspringen**. Dazu gibt es „für alle übernehmen“.
+   5. Import
+   - Die Pakete werden nicht freigegeben (`ApprovedUtc = null`).
+   - **Ersetzen** überschreibt Schritte und Erkennung des bestehenden Pakets und behält seine Id. So bleiben Zeitpläne, Verweise aus verschachtelten Paketen und die Historie erhalten. Die Freigabe fällt dabei weg, wie bei jeder Änderung.
+   - Pakete aus der Bibliothek (`CatalogId` gesetzt) werden nicht ersetzt. Dort sind nur Umbenennen oder Überspringen möglich.
+5. **Tests in `tests/`:**
+   - ein anonymisierter XML-Auszug und eine daraus gebaute Test-SQLite. Beide Leser müssen dasselbe Zwischenmodell liefern.
+   - Abgedeckt werden: jeder Schritttyp, Registry- und File-Bedingungen, eine OS-Liste, ein verschachteltes Paket, ein deaktivierter Schritt und eine Namenskollision.
 
 ## Offene Entscheidungen
 
-- **Ordnerstruktur:** In die Beschreibung schreiben (Vorschlag), als Namenspräfix verwenden oder Tags einführen?
-- **Doppelte Namen:** Bei Kollision mit bestehenden Paketen überspringen (Vorschlag), umbenennen oder überschreiben?
 - **PDQ-Bibliothekspakete (77):** Mit importieren oder auf passende Einträge aus `catalog/` verweisen?
 - **Message-Schritt:** weglassen oder als PowerShell-Ersatz?
 - **Ziellisten (14):** Sind sie außerhalb des Umfangs, oder sollen daraus statische Sammlungen werden?
