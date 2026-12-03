@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Inventory.Contracts;
+using Inventory.Core;
 using Inventory.Core.Pdq;
 using Inventory.Data.Services;
 using Microsoft.Data.Sqlite;
@@ -10,6 +11,7 @@ namespace Inventory.Tests;
 
 public class PdqImportTests
 {
+    private static readonly PassthroughLocalizer L = PassthroughLocalizer.Instance;
     private const string Repository = @"\\pdq\Repository";
 
     // Aufbau wie ein echter Export von PDQ Deploy 20.2 (gekürzt, Namen geändert).
@@ -133,7 +135,7 @@ public class PdqImportTests
         """;
 
     private static List<PdqImportItem> FromXml() =>
-        PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(Export))), Repository + "\\");
+        PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(Export)), L), Repository + "\\", L);
 
     [Fact]
     public void Xml_export_becomes_packages_with_runnable_steps()
@@ -166,7 +168,7 @@ public class PdqImportTests
         Assert.Equal([0, 128], steps[1].SuccessCodes);
 
         Assert.Equal("msg.exe * /TIME:60 'Fertig, bitte neu starten'", steps[2].Script);
-        Assert.Contains(viewer.Warnings, w => w.Contains("Client und Server"));
+        Assert.Contains(viewer.Warnings, w => w.Contains("client and server"));
     }
 
     [Fact]
@@ -178,13 +180,21 @@ public class PdqImportTests
         Assert.Same(items[0], bundle.Nested[0].Target);
         Assert.Equal(0, bundle.Nested[0].StepIndex);
         Assert.Null(bundle.Nested[1].Target);
-        Assert.Contains(bundle.Warnings, w => w.Contains("mehrdeutig"));
+        Assert.Contains(bundle.Warnings, w => w.Contains("ambiguous"));
     }
+
+    [Theory]
+    [InlineData(@" Firma \ Tools\\", @"Firma\Tools")]
+    [InlineData("Firma/Tools", @"Firma\Tools")]
+    [InlineData(@" \ ", null)]
+    [InlineData(null, null)]
+    public void Package_folders_are_normalized(string? input, string? expected) =>
+        Assert.Equal(expected, PackageService.NormalizeFolder(input));
 
     [Fact]
     public void Rejects_files_that_are_not_a_pdq_export()
     {
-        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream("<root />"u8.ToArray())));
+        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream("<root />"u8.ToArray()), L));
     }
 
     [Fact]
@@ -194,17 +204,17 @@ public class PdqImportTests
         try
         {
             BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
-            var result = PdqDatabaseReader.Read(path);
+            var result = PdqDatabaseReader.Read(path, L);
             Assert.Null(result.Warning);
             Assert.Equal(Repository, result.Repository);
-            var items = PdqImporter.Map(result.Packages, result.Repository);
+            var items = PdqImporter.Map(result.Packages, result.Repository, L);
 
             static string Shape(PdqImportItem i) => i.Path + JsonSerializer.Serialize(i.Package.Steps.Select(s => s.Definition));
             Assert.Equal(FromXml().Select(Shape).Order(), items.Select(Shape).Order());
 
             var bundle = items.Single(i => i.Package.Name == "Bundle");
             Assert.Equal("Warten", bundle.Nested[1].Target!.Package.Steps[0].Definition.Name);
-            Assert.DoesNotContain(bundle.Warnings, w => w.Contains("mehrdeutig"));
+            Assert.DoesNotContain(bundle.Warnings, w => w.Contains("ambiguous"));
         }
         finally
         {
@@ -224,7 +234,7 @@ public class PdqImportTests
                 db.Open();
                 Exec(db, "CREATE TABLE Other (Id INTEGER)");
             }
-            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path));
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
         }
         finally
         {

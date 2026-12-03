@@ -9767,4 +9767,91 @@
   <data name="… {0} lines" xml:space="preserve">
     <value>… {0} Zeilen</value>
   </data>
+  <data name="Tree view" xml:space="preserve">
+    <value>Baumansicht</value>
+  </data>
+  <data name="List view" xml:space="preserve">
+    <value>Listenansicht</value>
+  </data>
+  <data name="Only for the tree view, levels separated by \, e.g. Company\Tools." xml:space="preserve">
+    <value>Nur für die Baumansicht, Ebenen mit \ getrennt, z. B. Firma\Tools.</value>
+  </data>
+  <data name="The file is empty." xml:space="preserve">
+    <value>Die Datei ist leer.</value>
+  </data>
+  <data name="Not an export file from PDQ Deploy." xml:space="preserve">
+    <value>Keine Exportdatei von PDQ Deploy.</value>
+  </data>
+  <data name="Not a PDQ Deploy database." xml:space="preserve">
+    <value>Keine Datenbank von PDQ Deploy.</value>
+  </data>
+  <data name="PDQ Deploy database version {0}; tested is {1}. Please check the preview closely." xml:space="preserve">
+    <value>PDQ-Deploy-Datenbank Version {0}; geprüft ist {1}. Bitte die Vorschau genau ansehen.</value>
+  </data>
+  <data name="Nested package &quot;{0}&quot; is ambiguous; the step is dropped." xml:space="preserve">
+    <value>Verschachteltes Paket „{0}“ ist mehrdeutig; der Schritt entfällt.</value>
+  </data>
+  <data name="Nested package &quot;{0}&quot; is missing; the step is dropped." xml:space="preserve">
+    <value>Verschachteltes Paket „{0}“ fehlt; der Schritt entfällt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: post step only runs at the end, not after a failure." xml:space="preserve">
+    <value>„{0}“: Nachschritt läuft nur am Ende, nicht nach einem Fehler.</value>
+  </data>
+  <data name="&quot;{0}&quot;: &quot;stop deployment with success&quot; does not exist; an error aborts." xml:space="preserve">
+    <value>„{0}“: „Bei Fehler mit Erfolg beenden“ gibt es nicht; ein Fehler bricht ab.</value>
+  </data>
+  <data name="{0} is not given: &quot;{1}&quot;" xml:space="preserve">
+    <value>{0} ist nicht angegeben: „{1}“</value>
+  </data>
+  <data name="Variable {0} is not replaced." xml:space="preserve">
+    <value>Variable {0} wird nicht ersetzt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: custom PowerShell command line is ignored." xml:space="preserve">
+    <value>„{0}“: eigene PowerShell-Befehlszeile wird ignoriert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: shutdown instead of restart does not exist; the computer restarts." xml:space="preserve">
+    <value>„{0}“: Herunterfahren statt Neustart gibt es nicht; der Rechner startet neu.</value>
+  </data>
+  <data name="&quot;{0}&quot;: message via msg.exe, which Windows Home does not have." xml:space="preserve">
+    <value>„{0}“: Meldung über msg.exe, das es in Windows Home nicht gibt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: step type {1} is not supported and is dropped." xml:space="preserve">
+    <value>„{0}“: Schritttyp {1} wird nicht unterstützt und entfällt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: app package is provisioned for all users (Add-AppxProvisionedPackage)." xml:space="preserve">
+    <value>„{0}“: App-Paket wird für alle Benutzer bereitgestellt (Add-AppxProvisionedPackage).</value>
+  </data>
+  <data name="&quot;{0}&quot;: existing files are overwritten." xml:space="preserve">
+    <value>„{0}“: vorhandene Dateien werden überschrieben.</value>
+  </data>
+  <data name="&quot;{0}&quot;: ran as the deploy user in PDQ, here as System. Set credentials on the step if needed." xml:space="preserve">
+    <value>„{0}“: lief in PDQ als Deploy-Benutzer, hier als System. Bei Bedarf Zugangsdaten am Schritt hinterlegen.</value>
+  </data>
+  <data name="&quot;{0}&quot;: condition {1} is set on the package and the step; the step wins." xml:space="preserve">
+    <value>„{0}“: Bedingung {1} steht am Paket und am Schritt; die des Schritts gilt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: operating systems &quot;{1}&quot; taken over as a version range; client and server are not distinguished." xml:space="preserve">
+    <value>„{0}“: Betriebssysteme „{1}“ als Versionsbereich übernommen; Client und Server werden nicht unterschieden.</value>
+  </data>
+  <data name="&quot;{0}&quot;: logged-on user condition &quot;{1}&quot; is dropped." xml:space="preserve">
+    <value>„{0}“: Bedingung angemeldeter Benutzer „{1}“ entfällt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: PDQ Inventory collection condition &quot;{1}&quot; is dropped." xml:space="preserve">
+    <value>„{0}“: Bedingung PDQ-Inventory-Sammlung „{1}“ entfällt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: registry value &quot;{1}&quot; is not compared, only the key is checked." xml:space="preserve">
+    <value>„{0}“: Registry-Wert „{1}“ wird nicht verglichen, nur der Schlüssel geprüft.</value>
+  </data>
+  <data name="&quot;{0}&quot;: registry condition checks the 64-bit view instead of WOW6432Node." xml:space="preserve">
+    <value>„{0}“: Registry-Bedingung prüft die 64-Bit-Ansicht statt WOW6432Node.</value>
+  </data>
+  <data name="&quot;{0}&quot;: file condition only checks whether {1} exists." xml:space="preserve">
+    <value>„{0}“: Dateibedingung prüft nur, ob {1} existiert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: PowerShell version condition is dropped." xml:space="preserve">
+    <value>„{0}“: Bedingung PowerShell-Version entfällt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: condition {1} is not supported and is dropped." xml:space="preserve">
+    <value>„{0}“: Bedingung {1} wird nicht unterstützt und entfällt.</value>
+  </data>
 </root>
