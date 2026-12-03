@@ -149,3 +149,4 @@ Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `
 - Treffer in der Paketbibliothek: Stichproben der Vorschläge; Pakete aus der Bibliothek kommen mit deren eigener Freigabe.
 - Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen (Fehler steht im Ergebnis).
 - „Vorigen Stand wiederherstellen“ auf der Paketseite nach einem Ersetzen.
+- Option „Installer in das Paket-Repository kopieren“: nur mit einem Server unter Windows testbar, der die Freigabe lesen kann (der Entwicklungsserver unter WSL/Linux liest keine UNC-Pfade). Kopiert werden Installer mit .msi/.msp/.msu/.exe/.bat/.cmd/.ps1, ihre Zusatzdateien und File-Copy-Quellen; bei „Gesamtes Verzeichnis einschließen“ der ganze Ordner (Platzbedarf!). Prüfen: findet msiexec `TRANSFORMS=` dann im Paketordner?

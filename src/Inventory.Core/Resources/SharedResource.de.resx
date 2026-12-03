@@ -9929,4 +9929,25 @@
   <data name="Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open." xml:space="preserve">
     <value>Pakete aus der Paketbibliothek werden beim Hersteller heruntergeladen; das kann einige Minuten dauern. Bitte den Dialog geöffnet lassen.</value>
   </data>
+  <data name="Copy installers into the package repository" xml:space="preserve">
+    <value>Installer in das Paket-Repository kopieren</value>
+  </data>
+  <data name="The server copies the installers (and with &quot;include entire directory&quot; the whole folder) from the PDQ repository with its own account; the computers then get them from the server. Needs disk space and may take a while." xml:space="preserve">
+    <value>Der Server kopiert die Installer (bei „Gesamtes Verzeichnis einschließen“ den ganzen Ordner) mit seinem eigenen Konto aus dem PDQ-Repository; die Rechner bekommen sie dann vom Server. Braucht Speicherplatz und kann dauern.</value>
+  </data>
+  <data name="Installers are started directly from the PDQ repository; the computer accounts need read access there." xml:space="preserve">
+    <value>Die Installer starten direkt aus dem PDQ-Repository; die Computerkonten brauchen dort Leserechte.</value>
+  </data>
+  <data name="Installers are being copied from the PDQ repository." xml:space="preserve">
+    <value>Die Installer werden aus dem PDQ-Repository kopiert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: additional file {1} is outside the repository and not copied." xml:space="preserve">
+    <value>„{0}“: Zusatzdatei {1} liegt außerhalb des Repositorys und wird nicht kopiert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: still started from the share; this kind of installer is not copied." xml:space="preserve">
+    <value>„{0}“: startet weiter von der Freigabe; diese Art Installer wird nicht kopiert.</value>
+  </data>
+  <data name="{0}: {1} could not be copied: {2}" xml:space="preserve">
+    <value>{0}: {1} ließ sich nicht kopieren: {2}</value>
+  </data>
 </root>
