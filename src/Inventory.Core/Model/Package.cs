@@ -9,6 +9,8 @@ public class Package
     public required string Name { get; set; }
     public string? Version { get; set; }
     public string? Description { get; set; }
+    /// <summary>Ordner in der Baumansicht, Ebenen mit \ getrennt (z. B. Firma\Tools); null = oberste Ebene. Ordnet nur.</summary>
+    public string? Folder { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime ModifiedUtc { get; set; } = DateTime.UtcNow;
     public List<PackageStep> Steps { get; set; } = [];
