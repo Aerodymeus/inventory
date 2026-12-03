@@ -5,7 +5,16 @@
 
 <MudDialog>
     <DialogContent>
-        @if (_preview is null)
+        @if (_busy && _preview is not null)
+        {
+            @* Statt der langen Vorschau, damit der Fortschritt nicht unten aus dem Blick gerät. *@
+            <MudStack Spacing="2" AlignItems="AlignItems.Center" Class="py-8">
+                <MudProgressCircular Indeterminate="true" Color="Color.Primary" Size="Size.Large" />
+                <MudText Typo="Typo.h6">@L["Importing …"]</MudText>
+                <MudText Typo="Typo.body2" Align="Align.Center">@L["Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open."]</MudText>
+            </MudStack>
+        }
+        else if (_preview is null)
         {
             <MudStack Spacing="3">
                 <MudText Typo="Typo.body2">
@@ -16,6 +25,11 @@
                     <InputFile id="pdq-file" OnChange="@(e => _file = e.File)" accept=".xml,.db" hidden />
                     <MudText Typo="Typo.caption">@_file?.Name</MudText>
                 </MudStack>
+                @if (_busy)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    <MudText Typo="Typo.caption">@L["Reading …"]</MudText>
+                }
                 @if (_file is not null && !IsDatabase)
                 {
                     <MudTextField @bind-Value="_repository" Label="$(Repository)" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="\\server\Repository"
@@ -55,13 +69,6 @@
                 </MudTreeView>
             </MudStack>
         }
-        @if (_busy)
-        {
-            <MudStack Spacing="1" Class="mt-2">
-                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-                <MudText Typo="Typo.caption">@(_preview is null ? L["Reading …"] : L["Importing … Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open."])</MudText>
-            </MudStack>
-        }
         @if (_error is not null)
         {
             <MudAlert Severity="Severity.Error" Class="mt-2">@_error</MudAlert>
@@ -73,7 +80,7 @@
         {
             <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_file is null || _busy)" OnClick="ReadAsync">@L["Preview"]</MudButton>
         }
-        else if (_result is null)
+        else if (_result is null && !_busy)
         {
             <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_busy || !_preview.Rows.Any(r => r.Selected))" OnClick="ImportAsync">@L["Import"]</MudButton>
         }

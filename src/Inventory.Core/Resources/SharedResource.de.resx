@@ -10501,7 +10501,10 @@
   <data name="Reading …" xml:space="preserve">
     <value>Wird gelesen …</value>
   </data>
-  <data name="Importing … Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open." xml:space="preserve">
-    <value>Wird importiert … Pakete aus der Paketbibliothek werden beim Hersteller heruntergeladen; das kann einige Minuten dauern. Bitte den Dialog geöffnet lassen.</value>
+  <data name="Importing …" xml:space="preserve">
+    <value>Wird importiert …</value>
+  </data>
+  <data name="Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open." xml:space="preserve">
+    <value>Pakete aus der Paketbibliothek werden beim Hersteller heruntergeladen; das kann einige Minuten dauern. Bitte den Dialog geöffnet lassen.</value>
   </data>
 </root>
