@@ -86,7 +86,7 @@ Jede Bedingungsliste enthält immer drei Standardeinträge (`OperatingSystem`, `
 | Registry (11) | `Hive`+`Key`, `ConditionMode` Exists/DoesNotExist, teils Wertvergleich (`ValueName`, `ValueCompare`, `Value`) | `RegistryKeyExists`/`Missing` (`HKEY_LOCAL_MACHINE` → `HKLM`). Wertvergleiche (6×) sind nicht abbildbar: Warnung, nur die Schlüsselprüfung bleibt. `Key` beginnt einmal mit `Computer\HKEY_…` und muss bereinigt werden |
 | File (9) | `Directory`+`Filename`, `FileConditionMode`; Versionsvergleiche immer `NoMatch` | `FileExists`/`FileMissing` = Directory\Filename |
 
-Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigenen Bedingungen zusammengeführt. Gibt es auf beiden Ebenen dasselbe Feld, gilt das strengere, und es gibt eine Warnung.
+Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigenen Bedingungen zusammengeführt. Gibt es auf beiden Ebenen dasselbe Feld, gilt das des Schritts, und es gibt eine Warnung.
 
 ## Dateien und Pfade
 
@@ -97,6 +97,15 @@ Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigen
 - Die Typen `.ps1`, `.reg`, `.vbs`, `.bat` und `.appxbundle` in Install-Schritten brauchen eigene Aufrufe, z. B. `.reg` → `reg import`. Prüfen, was der Runner bei `Install` je Endung tut.
 
 ## Umsetzung
+
+Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `Inventory.Data/Services`):
+
+- Der Datenbank-Leser baut aus den Tabellen denselben XML-Aufbau wie der Export; die Spaltennamen entsprechen den Elementnamen. Ein Zwischenmodell entfällt.
+- Der Install-Schritt des Runners kann nur Dateien aus dem Paket starten. Deshalb werden PDQ-Installationen zu `Command`-Schritten, die den Installer direkt von der Freigabe starten (msiexec/wusa/reg import/cscript … je Endung). Das Computerkonto braucht Leserechte auf der Freigabe.
+- `Files` kopiert der Schritt vorher selbst ins Arbeitsverzeichnis.
+- Mehrzeilige Befehle (54 von 164) laufen in PDQ als Batchdatei; `cmd /c` nimmt nur eine Zeile. Sie werden zu PowerShell-Schritten, die eine temporäre `.cmd` schreiben und ausführen.
+- Geprüft mit dem echten Export und der Datenbank: beide liefern dieselben 387 Pakete mit 849 Schritten (die Datenbank zusätzlich 1 privates Paket).
+
 
 1. **Zwischenmodell** `PdqPackage` (Pfad, Schritte, Bedingungen, Ziel-ID bzw. Zielpfad bei verschachtelten Paketen) mit zwei Lesern:
    - `PdqXmlReader` mit `System.Xml.Linq` in `Inventory.Core`

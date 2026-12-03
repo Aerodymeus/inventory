@@ -1,0 +1,323 @@
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using Inventory.Contracts;
+using Inventory.Core.Pdq;
+using Inventory.Data.Services;
+using Microsoft.Data.Sqlite;
+
+namespace Inventory.Tests;
+
+public class PdqImportTests
+{
+    private const string Repository = @"\\pdq\Repository";
+
+    // Aufbau wie ein echter Export von PDQ Deploy 20.2 (gekürzt, Namen geändert).
+    private const string Export = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <AdminArsenal.Export Code="PDQDeploy" Name="PDQ Deploy" Version="20.2.31.0" MinimumVersion="18.0">
+          <Folder>
+            <Name>Packages</Name>
+            <Children type="list">
+              <Package>
+                <LibraryPackageId value="null" />
+                <Name>Viewer</Name>
+                <Path>Packages\Firma\Tools\Viewer</Path>
+                <Description>Betrachter</Description>
+                <Version />
+                <PackageDefinition name="Definition">
+                  <Conditions type="list">
+                    <PackageStepCondition><Architecture>Bits64</Architecture><Version>Windows10, Windows11</Version><TypeName>OperatingSystem</TypeName></PackageStepCondition>
+                    <PackageStepCondition><IsUserLoggedOn>AlwaysRun</IsUserLoggedOn><TypeName>LoggedOnUser</TypeName></PackageStepCondition>
+                  </Conditions>
+                  <RunAs value="null" />
+                  <Timeout value="60" />
+                  <UseCustomTimeout value="false" />
+                  <Steps type="list">
+                    <InstallStep>
+                      <CustomCommandLine />
+                      <FileName>$(Repository)\Viewer\viewer.msi</FileName>
+                      <Files>$(Repository)\Viewer\settings.mst</Files>
+                      <MsiOperation>Install</MsiOperation>
+                      <Parameters>TRANSFORMS=settings.mst</Parameters>
+                      <SuccessCodes>0,1641,3010</SuccessCodes>
+                      <RunAs value="null" />
+                      <Conditions type="list">
+                        <PackageStepCondition>
+                          <ConditionMode>DoesNotExist</ConditionMode><Hive>HKEY_LOCAL_MACHINE</Hive><Key>SOFTWARE\Viewer</Key>
+                          <MatchToWow6432 value="false" /><ValueName /><TypeName>Registry</TypeName>
+                        </PackageStepCondition>
+                      </Conditions>
+                      <ErrorMode>StopDeploymentFail</ErrorMode>
+                      <Title>Install</Title>
+                      <TypeName>Install</TypeName>
+                      <IsEnabled value="true" />
+                      <IsPostStep value="false" />
+                    </InstallStep>
+                    <CommandStep>
+                      <Command>taskkill /im viewer.exe /f
+        del "C:\Temp\viewer.log"</Command>
+                      <Files />
+                      <SuccessCodes>0,128</SuccessCodes>
+                      <RunAs>LoggedOnUser</RunAs>
+                      <Conditions type="list" />
+                      <ErrorMode>Continue</ErrorMode>
+                      <Title>Aufräumen</Title>
+                      <TypeName>Command</TypeName>
+                      <IsEnabled value="true" />
+                      <IsPostStep value="false" />
+                    </CommandStep>
+                    <CommandStep>
+                      <Command>echo aus</Command>
+                      <Conditions type="list" />
+                      <ErrorMode>StopDeploymentFail</ErrorMode>
+                      <Title>Deaktiviert</Title>
+                      <TypeName>Command</TypeName>
+                      <IsEnabled value="false" />
+                      <IsPostStep value="false" />
+                    </CommandStep>
+                    <MessageStep>
+                      <Message>Fertig, bitte neu starten</Message>
+                      <ShowForSeconds value="60" />
+                      <WaitForUser value="false" />
+                      <Conditions type="list" />
+                      <ErrorMode>StopDeploymentFail</ErrorMode>
+                      <Title>Hinweis</Title>
+                      <TypeName>Message</TypeName>
+                      <IsEnabled value="true" />
+                      <IsPostStep value="false" />
+                    </MessageStep>
+                  </Steps>
+                </PackageDefinition>
+              </Package>
+              <Package>
+                <LibraryPackageId value="null" />
+                <Name>Neustart</Name>
+                <Path>Packages\Firma\Neustart</Path>
+                <Description />
+                <PackageDefinition name="Definition">
+                  <Conditions type="list" />
+                  <Steps type="list">
+                    <RebootStep><Message>Neustart</Message><ShutdownOnly value="false" /><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>Reboot</Title><TypeName>Reboot</TypeName><IsEnabled value="true" /><IsPostStep value="false" /></RebootStep>
+                  </Steps>
+                </PackageDefinition>
+              </Package>
+              <Package>
+                <LibraryPackageId value="null" />
+                <Name>Neustart</Name>
+                <Path>Packages\Firma\Neustart</Path>
+                <Description />
+                <PackageDefinition name="Definition">
+                  <Conditions type="list" />
+                  <Steps type="list">
+                    <SleepStep><Seconds value="30" /><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>Warten</Title><TypeName>Sleep</TypeName><IsEnabled value="true" /><IsPostStep value="false" /></SleepStep>
+                  </Steps>
+                </PackageDefinition>
+              </Package>
+              <Package>
+                <LibraryPackageId value="12" />
+                <Name>Bundle</Name>
+                <Path>Packages\Bundle</Path>
+                <Description />
+                <PackageDefinition name="Definition">
+                  <Conditions type="list" />
+                  <Steps type="list">
+                    <NestedPackageStep><TargetPackageId value="1" /><TargetPackageName>Viewer</TargetPackageName><TargetPackagePath>Packages\Firma\Tools\Viewer</TargetPackagePath><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>Viewer</Title><TypeName>NestedPackage</TypeName><IsEnabled value="true" /><IsPostStep value="false" /></NestedPackageStep>
+                    <NestedPackageStep><TargetPackageId value="3" /><TargetPackageName>Neustart</TargetPackageName><TargetPackagePath>Packages\Firma\Neustart</TargetPackagePath><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>Neustart</Title><TypeName>NestedPackage</TypeName><IsEnabled value="true" /><IsPostStep value="false" /></NestedPackageStep>
+                  </Steps>
+                </PackageDefinition>
+              </Package>
+            </Children>
+          </Folder>
+        </AdminArsenal.Export>
+        """;
+
+    private static List<PdqImportItem> FromXml() =>
+        PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(Export))), Repository + "\\");
+
+    [Fact]
+    public void Xml_export_becomes_packages_with_runnable_steps()
+    {
+        var items = FromXml();
+        Assert.Equal(4, items.Count);
+
+        var viewer = items[0];
+        Assert.Equal(@"Firma\Tools", viewer.Folder);
+        Assert.Equal("Betrachter", viewer.Package.Description);
+        Assert.False(viewer.Library);
+        var steps = viewer.Package.Steps.Select(s => s.Definition).ToList();
+        Assert.Equal(["Install", "Aufräumen", "Hinweis"], steps.Select(s => s.Name));
+
+        // Der Installer läuft direkt von der Freigabe; Zusatzdateien landen vorher im Arbeitsverzeichnis.
+        Assert.Equal(StepType.Command, steps[0].Type);
+        Assert.Equal($"copy /y \"{Repository}\\Viewer\\settings.mst\" . >nul && msiexec.exe /i \"{Repository}\\Viewer\\viewer.msi\" /qn /norestart TRANSFORMS=settings.mst", steps[0].Script);
+        Assert.Equal([0, 1641, 3010], steps[0].SuccessCodes);
+        // Paketbedingung (Betriebssystem) und Schrittbedingung (Registry) gelten zusammen.
+        Assert.Equal(@"HKLM\SOFTWARE\Viewer", steps[0].Conditions!.RegistryKeyMissing);
+        Assert.Equal("x64", steps[0].Conditions!.Architecture);
+        Assert.Equal("10.0", steps[0].Conditions!.MinOsVersion);
+        Assert.Null(steps[0].Conditions!.BelowOsVersion);
+
+        // Mehrzeilige Befehle laufen als Batchdatei.
+        Assert.Equal(StepType.PowerShell, steps[1].Type);
+        Assert.Contains("taskkill /im viewer.exe /f\r\ndel \"C:\\Temp\\viewer.log\"", steps[1].Script);
+        Assert.True(steps[1].ContinueOnError);
+        Assert.Equal(StepRunAs.LoggedOnUser, steps[1].RunAs);
+        Assert.Equal([0, 128], steps[1].SuccessCodes);
+
+        Assert.Equal("msg.exe * /TIME:60 'Fertig, bitte neu starten'", steps[2].Script);
+        Assert.Contains(viewer.Warnings, w => w.Contains("Client und Server"));
+    }
+
+    [Fact]
+    public void Xml_resolves_nested_packages_by_path_and_reports_ambiguous_ones()
+    {
+        var items = FromXml();
+        var bundle = items[3];
+        Assert.True(bundle.Library);
+        Assert.Same(items[0], bundle.Nested[0].Target);
+        Assert.Equal(0, bundle.Nested[0].StepIndex);
+        Assert.Null(bundle.Nested[1].Target);
+        Assert.Contains(bundle.Warnings, w => w.Contains("mehrdeutig"));
+    }
+
+    [Fact]
+    public void Rejects_files_that_are_not_a_pdq_export()
+    {
+        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream("<root />"u8.ToArray())));
+    }
+
+    [Fact]
+    public void Database_copy_yields_the_same_packages_and_resolves_duplicates_by_id()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
+            var result = PdqDatabaseReader.Read(path);
+            Assert.Null(result.Warning);
+            Assert.Equal(Repository, result.Repository);
+            var items = PdqImporter.Map(result.Packages, result.Repository);
+
+            static string Shape(PdqImportItem i) => i.Path + JsonSerializer.Serialize(i.Package.Steps.Select(s => s.Definition));
+            Assert.Equal(FromXml().Select(Shape).Order(), items.Select(Shape).Order());
+
+            var bundle = items.Single(i => i.Package.Name == "Bundle");
+            Assert.Equal("Warten", bundle.Nested[1].Target!.Package.Steps[0].Definition.Name);
+            Assert.DoesNotContain(bundle.Warnings, w => w.Contains("mehrdeutig"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Database_reader_rejects_other_databases()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, "CREATE TABLE Other (Id INTEGER)");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Baut die Tabellen der PDQ-Datenbank (nur die gelesenen Spalten) aus dem Export nach.</summary>
+    private static void BuildDatabase(string path, List<XElement> packages)
+    {
+        using var db = new SqliteConnection($"Data Source={path};Pooling=False");
+        db.Open();
+        Exec(db, """
+            CREATE TABLE DatabaseInfo (Version TEXT);
+            INSERT INTO DatabaseInfo VALUES ('20.2.31.0');
+            CREATE TABLE SystemVariables (Name TEXT, Value TEXT);
+            CREATE TABLE Credentials (UserName TEXT, Password BLOB);
+            CREATE TABLE Packages (PackageId INTEGER, Name TEXT, Path TEXT, Description TEXT, Version TEXT, PackageDefinitionId INTEGER, LibraryPackageId INTEGER);
+            CREATE TABLE PackageDefinitions (PackageDefinitionId INTEGER, Timeout INTEGER, UseCustomTimeout INTEGER, RunAs TEXT);
+            CREATE TABLE PackageSteps (PackageStepId INTEGER, PackageDefinitionId INTEGER, Sequence INTEGER, StepType TEXT, ErrorMode TEXT, Title TEXT, IsEnabled INTEGER, RunAs TEXT, IsPostStep INTEGER);
+            CREATE TABLE InstallSteps (PackageStepId INTEGER, FileName TEXT, MsiOperation TEXT, Parameters TEXT, SuccessCodes TEXT, CustomCommandLine TEXT, Files TEXT, RunAs TEXT);
+            CREATE TABLE CommandSteps (PackageStepId INTEGER, Command TEXT, SuccessCodes TEXT, Files TEXT, RunAs TEXT);
+            CREATE TABLE MessageSteps (PackageStepId INTEGER, Message TEXT, ShowForSeconds INTEGER, WaitForUser INTEGER);
+            CREATE TABLE RebootSteps (PackageStepId INTEGER, Message TEXT, ShutdownOnly INTEGER);
+            CREATE TABLE SleepSteps (PackageStepId INTEGER, Seconds INTEGER);
+            CREATE TABLE NestedPackageSteps (PackageStepId INTEGER, PackageId INTEGER, Name TEXT, Path TEXT);
+            CREATE TABLE PackageStepConditions (PackageStepConditionId INTEGER, PackageStepId INTEGER, Sequence INTEGER, TypeName TEXT, PackageDefinitionId INTEGER);
+            CREATE TABLE PackageStepConditionOperatingSystem (PackageStepConditionId INTEGER, Architecture TEXT, Version TEXT);
+            CREATE TABLE PackageStepConditionLoggedOnUser (PackageStepConditionId INTEGER, IsUserLoggedOn TEXT);
+            CREATE TABLE PackageStepConditionRegistry (PackageStepConditionId INTEGER, ConditionMode TEXT, Hive TEXT, Key TEXT, MatchToWow6432 INTEGER, ValueName TEXT);
+            """);
+        Exec(db, "INSERT INTO SystemVariables VALUES ('Repository', @p0)", Repository);
+        // Abgelegte Bibliotheksversionen gehören nicht zum Import.
+        Exec(db, "INSERT INTO Packages VALUES (99, 'Alt', 'Auto Download Archive\\Alt', '', '', 99, 5)");
+
+        long id = 0;
+        void Conditions(IEnumerable<XElement> conditions, long? stepId, long? definitionId)
+        {
+            var sequence = 0;
+            foreach (var c in conditions)
+            {
+                var conditionId = ++id;
+                var type = c.Element("TypeName")!.Value;
+                Exec(db, "INSERT INTO PackageStepConditions VALUES (@p0, @p1, @p2, @p3, @p4)", conditionId, stepId, ++sequence, type, definitionId);
+                var columns = c.Elements().Where(e => e.Name != "TypeName" && e.Name != "Value" && e.Name != "TextCompare").ToList();
+                Exec(db, $"INSERT INTO PackageStepCondition{type} (PackageStepConditionId, {string.Join(", ", columns.Select(e => e.Name.LocalName))}) VALUES (@p0, {string.Join(", ", columns.Select((_, i) => $"@p{i + 1}"))})",
+                    [conditionId, .. columns.Select(Value)]);
+            }
+        }
+
+        var packageId = 0;
+        foreach (var package in packages)
+        {
+            var definitionId = ++id;
+            var definition = package.Element("PackageDefinition")!;
+            Exec(db, "INSERT INTO Packages VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)", ++packageId, package.Element("Name")!.Value, package.Element("Path")!.Value,
+                package.Element("Description")!.Value, null, definitionId, Value(package.Element("LibraryPackageId")!));
+            Exec(db, "INSERT INTO PackageDefinitions VALUES (@p0, 60, 0, NULL)", definitionId);
+            Conditions(definition.Element("Conditions")!.Elements(), null, definitionId);
+
+            var sequence = 0;
+            foreach (var step in definition.Element("Steps")!.Elements())
+            {
+                var stepId = ++id;
+                var type = step.Element("TypeName")!.Value;
+                Exec(db, "INSERT INTO PackageSteps VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8)", stepId, definitionId, ++sequence, type,
+                    step.Element("ErrorMode")!.Value, step.Element("Title")!.Value, Value(step.Element("IsEnabled")!), Value(step.Element("RunAs")), Value(step.Element("IsPostStep")!));
+                Conditions(step.Element("Conditions")!.Elements(), stepId, null);
+                var columns = step.Elements()
+                    .Where(e => e.Name.LocalName is not ("Conditions" or "ErrorMode" or "Title" or "TypeName" or "IsEnabled" or "IsPostStep" or "TargetPackageName"))
+                    .Select(e => (Name: e.Name.LocalName switch { "TargetPackageId" => "PackageId", "TargetPackagePath" => "Path", var n => n }, Value: Value(e)))
+                    .ToList();
+                Exec(db, $"INSERT INTO {type}Steps (PackageStepId, {string.Join(", ", columns.Select(c => c.Name))}) VALUES (@p0, {string.Join(", ", columns.Select((_, i) => $"@p{i + 1}"))})",
+                    [stepId, .. columns.Select(c => c.Value)]);
+            }
+        }
+    }
+
+    /// <summary>Wert wie in der Datenbank: Wahrheitswerte als 0/1, "null" als NULL.</summary>
+    private static object? Value(XElement? e)
+    {
+        if (e is null)
+            return null;
+        var value = e.Attribute("value")?.Value ?? e.Value;
+        return value switch { "null" => null, "true" => 1, "false" => 0, _ => value };
+    }
+
+    private static void Exec(SqliteConnection db, string sql, params object?[] values)
+    {
+        using var command = db.CreateCommand();
+        command.CommandText = sql;
+        for (var i = 0; i < values.Length; i++)
+            command.Parameters.AddWithValue($"@p{i}", values[i] ?? DBNull.Value);
+        command.ExecuteNonQuery();
+    }
+}
