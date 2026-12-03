@@ -50,6 +50,15 @@
     </MudStack>
 </MudAlert>
 
+@if (_package.ReplacedUtc is not null)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+            <span>@L["Replaced by an import on {0}. Until the next approval the previous version can be restored.", Display.LocalTime(_package.ReplacedUtc)]</span>
+            <Permitted Key="@Permissions.PackagesEdit"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Undo" OnClick="UndoReplaceAsync">@L["Restore previous version"]</MudButton></Permitted>
+        </MudStack>
+    </MudAlert>
+}
 @if (_package.CatalogId is not null)
 {
     <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
@@ -417,6 +426,19 @@
         await PackageService.ApproveAsync(Id, await Audit.UserNameAsync());
         await Audit.LogAsync(L["Package approved"], $"{_package!.Name} {_package.Version}".Trim());
         await ReloadAsync();
+    }
+
+    private async Task UndoReplaceAsync()
+    {
+        if (!await Access.DemandAsync(Permissions.PackagesEdit))
+            return;
+        if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded.", _package!.Name],
+                yesText: L["Restore"], cancelText: L["Cancel"]) != true)
+            return;
+        if (await PackageService.UndoReplaceAsync(Id))
+            await Audit.LogAsync(L["Package import undone"], _package.Name);
+        // Neu laden, damit auch die Eingabefelder den alten Stand zeigen.
+        Navigation.NavigateTo($"packages/{Id}", forceLoad: true);
     }
 
     private async Task RevokeApprovalAsync()
