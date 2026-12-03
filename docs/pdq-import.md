@@ -145,3 +145,7 @@ Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `
 - 101 Betriebssystem-Bedingungen ohne Trennung Client/Server: Stichproben, ob der Versionsbereich passt.
 - Nicht auflösbare verschachtelte Pakete: Schritt muss beim Speichern entfallen (Schritt 4).
 - Die 2 Pakete, die sich zwischen XML und Datenbank unterscheiden (älterer Export?).
+- Dialog „Aus PDQ importieren“ im Browser: Hochladen der 19-MB-Datenbank, Darstellung von ~400 Paketen im Baum, Tooltips mit Warnungen.
+- Treffer in der Paketbibliothek: Stichproben der Vorschläge; Pakete aus der Bibliothek kommen mit deren eigener Freigabe.
+- Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen (Fehler steht im Ergebnis).
+- „Vorigen Stand wiederherstellen“ auf der Paketseite nach einem Ersetzen.
