@@ -4,6 +4,8 @@ using System.Xml.Linq;
 using Inventory.Contracts;
 using Inventory.Core;
 using Inventory.Core.Pdq;
+using Inventory.Core.Model;
+using Inventory.Data;
 using Inventory.Data.Services;
 using Microsoft.Data.Sqlite;
 
@@ -239,6 +241,75 @@ public class PdqImportTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Import_creates_replaces_renames_and_uses_the_package_library()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var source = new CatalogTests.FakeCatalog();
+            source.Publish("Vendor.Bundle", "Bundle", "1.0", "/qn");
+            var catalog = new CatalogService(db, source, packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var import = new PdqImportService(db, packages, catalog);
+            var existing = await packages.SaveAsync(null, "Viewer", "0.9", "alt");
+            await packages.SaveStepAsync(existing.Id, null, new JobStep { Name = "alt", Type = StepType.Command, Script = "echo" }, null);
+
+            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", Repository);
+            var rows = preview.Rows.ToDictionary(r => r.Item.Path + (r.Item.Package.Steps[0].Definition.Name == "Warten" ? "#2" : ""));
+            var viewer = rows[@"Packages\Firma\Tools\Viewer"];
+            Assert.Equal(existing.Id, viewer.Existing?.Id);
+            Assert.Equal("Viewer (2)", viewer.Name);
+            viewer.Action = PdqConflict.Replace;
+            Assert.True(rows[@"Packages\Firma\Neustart#2"].DuplicateInImport);
+            Assert.Equal("Neustart (2)", rows[@"Packages\Firma\Neustart#2"].Name);
+            Assert.Equal("Bundle", rows[@"Packages\Bundle"].CatalogMatch?.Name);
+            Assert.True(rows[@"Packages\Bundle"].UseCatalog);
+
+            var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
+            Assert.Empty(result.Errors);
+            Assert.Equal((2, 1, 1, 0), (result.Created, result.Replaced, result.FromLibrary, result.Skipped));
+
+            var all = await packages.ListAsync();
+            Assert.Equal(["Bundle", "Neustart", "Neustart (2)", "Viewer"], all.Select(p => p.Name));
+            var replaced = (await packages.GetAsync(existing.Id))!;
+            Assert.Equal(["Install", "Aufräumen", "Hinweis"], replaced.Steps.Select(s => s.Definition.Name));
+            Assert.Equal(@"Firma\Tools", replaced.Folder);
+            Assert.NotNull(replaced.ReplacedDefinition);
+            // Aus der Bibliothek gilt deren Freigabe; die übernommenen PDQ-Pakete sind nicht freigegeben.
+            Assert.All(all.Where(p => p.CatalogId is null), p => Assert.False(p.IsApproved));
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Import_embeds_nested_packages_imported_in_the_same_run()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var import = new PdqImportService(db, packages, catalog);
+            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", Repository);
+
+            var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
+            // Das mehrdeutige "Neustart" ist nicht aufgelöst: sein Schritt entfällt mit Hinweis.
+            Assert.Single(result.Errors);
+            var bundle = (await packages.GetAsync((await packages.ListAsync()).Single(p => p.Name == "Bundle").Id))!;
+            Assert.Equal("Viewer", Assert.Single(bundle.Steps).NestedPackage!.Name);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
         }
     }
 
