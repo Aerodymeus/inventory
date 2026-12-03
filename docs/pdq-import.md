@@ -137,16 +137,4 @@ Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `
 
 ## Beim Testen prüfen
 
-- Installer direkt von der Freigabe: Leserechte des Computerkontos auf `\\srv-nas`, `\\SRV-PDQ\C$` u. a. (`C$` erlaubt Computerkonten meist nicht).
-- Mehrzeilige Befehle als temporäre `.cmd`: Umlaute (OEM-Codepage), Exitcode, Aufräumen; keine Zeile darf mit `'@` beginnen.
-- `Files` werden vorher ins Arbeitsverzeichnis kopiert: findet msiexec `TRANSFORMS=…mst` dort?
-- `msg.exe` aus dem Message-Schritt unter System, ohne angemeldeten Benutzer, auf Windows Home.
-- Endungen `.reg`, `.vbs`, `.appxbundle`, `.exe` mit Parametern auf einem echten Rechner.
-- 101 Betriebssystem-Bedingungen ohne Trennung Client/Server: Stichproben, ob der Versionsbereich passt.
-- Nicht auflösbare verschachtelte Pakete: Schritt muss beim Speichern entfallen (Schritt 4).
-- Die 2 Pakete, die sich zwischen XML und Datenbank unterscheiden (älterer Export?).
-- Dialog „Aus PDQ importieren“ im Browser: Hochladen der 19-MB-Datenbank, Darstellung von ~400 Paketen im Baum, Tooltips mit Warnungen.
-- Treffer in der Paketbibliothek: Stichproben der Vorschläge; Pakete aus der Bibliothek kommen mit deren eigener Freigabe.
-- Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen (Fehler steht im Ergebnis).
-- „Vorigen Stand wiederherstellen“ auf der Paketseite nach einem Ersetzen.
-- Option „Installer in das Paket-Repository kopieren“: nur mit einem Server unter Windows testbar, der die Freigabe lesen kann (der Entwicklungsserver unter WSL/Linux liest keine UNC-Pfade). Kopiert werden Installer mit .msi/.msp/.msu/.exe/.bat/.cmd/.ps1, ihre Zusatzdateien und File-Copy-Quellen; bei „Gesamtes Verzeichnis einschließen“ der ganze Ordner (Platzbedarf!). Prüfen: findet msiexec `TRANSFORMS=` dann im Paketordner?
+Siehe [pdq-import-tests.md](pdq-import-tests.md).
