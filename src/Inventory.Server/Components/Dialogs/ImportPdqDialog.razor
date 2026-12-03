@@ -11,7 +11,11 @@
             <MudStack Spacing="2" AlignItems="AlignItems.Center" Class="py-8">
                 <MudProgressCircular Indeterminate="true" Color="Color.Primary" Size="Size.Large" />
                 <MudText Typo="Typo.h6">@L["Importing …"]</MudText>
-                <MudText Typo="Typo.body2" Align="Align.Center">@L["Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open."]</MudText>
+                <MudText Typo="Typo.body2" Align="Align.Center">@L["Packages from the package library are downloaded from the vendor; this can take a few minutes. Please keep this dialog open."]
+                @if (_copyFiles)
+                {
+                    @L["Installers are being copied from the PDQ repository."]
+                }</MudText>
             </MudStack>
         }
         else if (_preview is null)
@@ -34,6 +38,13 @@
                 {
                     <MudTextField @bind-Value="_repository" Label="$(Repository)" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="\\server\Repository"
                                   HelperText="@L["UNC path of the PDQ repository; installers are started from there. The computer accounts need read access."]" />
+                }
+                @if (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository)))
+                {
+                    <MudCheckBox @bind-Value="_copyFiles" Label="@L["Copy installers into the package repository"]" Dense="true" />
+                    <MudText Typo="Typo.caption" Class="mt-n2">
+                        @CopyHint
+                    </MudText>
                 }
             </MudStack>
         }
@@ -95,6 +106,11 @@
 
     private IBrowserFile? _file;
     private string? _repository;
+    private bool _copyFiles;
+
+    private string CopyHint => _copyFiles
+        ? L["The server copies the installers (and with \"include entire directory\" the whole folder) from the PDQ repository with its own account; the computers then get them from the server. Needs disk space and may take a while."]
+        : L["Installers are started directly from the PDQ repository; the computer accounts need read access there."];
     private PdqPreview? _preview;
     private PdqImportResult? _result;
     private string? _error;
@@ -118,7 +134,7 @@
         try
         {
             await using var stream = _file.OpenReadStream(MaxFileBytes);
-            _preview = await Import.ReadAsync(stream, _file.Name, _repository);
+            _preview = await Import.ReadAsync(stream, _file.Name, _repository, _copyFiles);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or System.Xml.XmlException or Microsoft.Data.Sqlite.SqliteException)
         {

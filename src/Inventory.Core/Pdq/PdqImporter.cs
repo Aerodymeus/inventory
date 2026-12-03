@@ -21,7 +21,12 @@ public sealed class PdqImportItem
     public required Package Package { get; init; }
     public List<PdqNestedReference> Nested { get; } = [];
     public List<string> Warnings { get; } = [];
+    /// <summary>Dateien aus dem PDQ-Repository, die beim Import in den Paketordner kopiert werden.</summary>
+    public List<PdqFile> Files { get; } = [];
 }
+
+/// <summary><paramref name="Source"/> (Datei oder Ordner) landet unter <paramref name="RelativePath"/> im Paketordner.</summary>
+public sealed record PdqFile(string Source, string RelativePath, bool Directory);
 
 /// <summary>Schritt <see cref="StepIndex"/> führt ein anderes PDQ-Paket aus; <see cref="Target"/> ist nach dem Auflösen gesetzt.</summary>
 public sealed class PdqNestedReference
@@ -48,9 +53,10 @@ public static class PdqImporter
 
     /// <summary>Übersetzt die Pakete und löst verschachtelte Pakete untereinander auf.</summary>
     /// <param name="repository">Wert von $(Repository), z. B. \\server\Repository; null = unbekannt.</param>
-    public static List<PdqImportItem> Map(IEnumerable<XElement> packages, string? repository, IStringLocalizer L)
+    /// <param name="copyToPackage">Installer und kopierte Dateien aus dem Repository in den Paketordner übernehmen statt von der Freigabe zu starten.</param>
+    public static List<PdqImportItem> Map(IEnumerable<XElement> packages, string? repository, IStringLocalizer L, bool copyToPackage = false)
     {
-        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\'), L)).ToList();
+        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\', '/'), L, copyToPackage && repository is not null)).ToList();
         Resolve(items, L);
         return items;
     }
@@ -73,7 +79,7 @@ public static class PdqImporter
             }
     }
 
-    private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L)
+    private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L, bool copyToPackage)
     {
         var path = V(p, "Path") ?? V(p, "Name") ?? "";
         var segments = path.Split('\\');
@@ -91,7 +97,7 @@ public static class PdqImporter
                 Description = V(p, "Description"),
             },
         };
-        var context = new Context(L, item.Warnings, repository, V(definition, "RunAs"),
+        var context = new Context(L, item.Warnings, item.Files, copyToPackage, repository, V(definition, "RunAs"),
             B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null);
         var packageConditions = definition.Element("Conditions")?.Elements("PackageStepCondition").ToList() ?? [];
 
@@ -132,7 +138,7 @@ public static class PdqImporter
         return item;
     }
 
-    private sealed record Context(IStringLocalizer L, List<string> Warnings, string? Repository, string? RunAs, int? TimeoutSeconds)
+    private sealed record Context(IStringLocalizer L, List<string> Warnings, List<PdqFile> Files, bool CopyToPackage, string? Repository, string? RunAs, int? TimeoutSeconds)
     {
         public string Expand(string? text)
         {
@@ -150,6 +156,13 @@ public static class PdqImporter
             return text;
         }
 
+        /// <summary>Pfad relativ zum Repository, wenn kopiert wird und die Datei darin liegt; sonst null.</summary>
+        public string? Relative(string path) =>
+            CopyToPackage && Repository is not null && path.Length > Repository.Length + 1 && path.StartsWith(Repository, StringComparison.OrdinalIgnoreCase)
+            && path[Repository.Length] is '\\' or '/'
+                ? path[(Repository.Length + 1)..].Replace('/', '\\')
+                : null;
+
         public void Warn(string warning)
         {
             if (!Warnings.Contains(warning))
@@ -164,6 +177,27 @@ public static class PdqImporter
             case "Install":
             {
                 var command = c.Expand(V(s, "CustomCommandLine"));
+                var file = c.Expand(V(s, "FileName"));
+                // Diese Endungen startet der Install-Schritt des Runners selbst; die übrigen laufen weiter von der Freigabe.
+                if (command.Length == 0 && V(s, "MsiOperation") != "Uninstall" && c.Relative(file) is { } relative
+                    && System.IO.Path.GetExtension(file).ToLowerInvariant() is ".msi" or ".msp" or ".msu" or ".exe" or ".bat" or ".cmd" or ".ps1")
+                {
+                    var folder = System.IO.Path.GetDirectoryName(relative) ?? "";
+                    if (B(s, "IncludeDirectory") && folder.Length > 0)
+                        c.Files.Add(new PdqFile(file[..^(relative.Length - folder.Length)], folder, true));
+                    else
+                        c.Files.Add(new PdqFile(file, relative, false));
+                    foreach (var extra in Files(s, c))
+                    {
+                        if (c.Relative(extra) is { } extraRelative)
+                            c.Files.Add(new PdqFile(extra, extraRelative, false));
+                        else
+                            c.Warn(c.L["\"{0}\": additional file {1} is outside the repository and not copied.", title, extra]);
+                    }
+                    return new JobStep { Type = StepType.Install, File = relative, Arguments = c.Expand(V(s, "Parameters")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                }
+                if (c.CopyToPackage && file.Length > 0 && c.Relative(file) is not null)
+                    c.Warn(c.L["\"{0}\": still started from the share; this kind of installer is not copied.", title]);
                 if (command.Length == 0)
                     command = InstallCommand(c.Expand(V(s, "FileName")), c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
                 return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + command, SuccessCodes = Codes(V(s, "SuccessCodes")) };
@@ -243,10 +277,21 @@ public static class PdqImporter
         var target = c.Expand(V(s, "Target"));
         if (!B(s, "AllowOverwrite"))
             c.Warn(c.L["\"{0}\": existing files are overwritten.", title]);
+        var relative = c.Relative(source);
         if (V(s, "Mode") != "Folder")
-            return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target.TrimEnd('\\') + "\\" };
+        {
+            if (relative is null)
+                return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target.TrimEnd('\\') + "\\" };
+            c.Files.Add(new PdqFile(source, relative, false));
+            return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target.TrimEnd('\\') + "\\" };
+        }
         if (B(s, "CopyAllFiles") && B(s, "IncludeSubFolders"))
-            return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target };
+        {
+            if (relative is null)
+                return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target };
+            c.Files.Add(new PdqFile(source, relative, true));
+            return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target };
+        }
 
         // Muster oder ohne Unterordner kann FileCopy nicht; Copy-Item kann beides.
         var patterns = B(s, "CopyAllFiles") ? ["*"]
