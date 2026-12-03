@@ -12,7 +12,7 @@ Grundlage ist ein echter Export: PDQ Deploy 20.2.31.0 mit 387 Paketen, 45 Ordner
 | `Database.db` (SQLite, `%ProgramData%\Admin Arsenal\PDQ Deploy`) | Alle Daten: Pakete, Ordner, Variablen, Zeitpläne, Credentials | Echte IDs, also eindeutige verschachtelte Pakete; benutzerdefinierte Variablen | Schema undokumentiert und je Version anders; Lesen nur aus einer Kopie oder einem Backup (Sperren); enthält verschlüsselte Credentials, die nicht angefasst werden sollen |
 | `PDQDeploy ExportVariables` | Benutzerdefinierte Variablen als XML | Löst `$(…)` außer `$(Repository)` auf | Im Export kommt bisher nur `$(Repository)` vor, wird also nicht gebraucht |
 
-Was beim Import fehlt (Message-Schritt, Registry-Wertvergleich, Trennung Client/Server, „Stop Deployment with Success“), fehlt in Inventory, nicht in der Quelle. Eine andere Quelle ändert daran nichts.
+Was beim Import fehlt (Registry-Wertvergleich, Trennung Client/Server, „Stop Deployment with Success“), fehlt in Inventory, nicht in der Quelle. Eine andere Quelle ändert daran nichts.
 
 ### Abgleich mit einer echten `Database.db` (20.2.31.0)
 
@@ -24,7 +24,7 @@ Was beim Import fehlt (Message-Schritt, Registry-Wertvergleich, Trennung Client/
   - benutzerdefinierte Variablen (2, beide leer)
 - Korrektur zum XML: `Files` (zusätzliche Dateien wie `.mst`/`.iss`, 15 Install-Schritte) und die Bedingung `PowerShellVersion` (2×) stehen auch im XML, als Text. Sie müssen ebenfalls übernommen werden.
 
-Entscheidung: Beide Quellen werden angeboten, der Nutzer wählt.
+Entscheidung: Beide Quellen werden angeboten, jede für sich allein nutzbar. Der Nutzer lädt entweder den XML-Export oder die Datenbank-Kopie hoch, nicht beide.
 
 - **XML-Export:** Standardweg. `$(Repository)` gibt der Nutzer an. Verschachtelte Pakete werden über den Pfad aufgelöst.
 - **Datenbank-Kopie:** Die Datei `Database.db` aus einem Backup wird hochgeladen. Sie wird nur lesend geöffnet, mit `Microsoft.Data.Sqlite` (schon vorhanden über EF Core), und danach gelöscht. Verschachtelte Pakete werden über `PackageId` aufgelöst, `$(Repository)` kommt aus `SystemVariables`. Gelesen werden nur die Tabellen für Pakete, Schritte, Bedingungen, Ordner und Variablen, niemals `Credentials`. Vor dem Lesen wird die Version in `DatabaseInfo` geprüft; bei einer unbekannten Schemaversion gibt es eine Warnung.
@@ -65,7 +65,7 @@ Wichtige Eigenheiten:
 | NestedPackage (65) | `NestedPackageId` | über `TargetPackagePath` (siehe oben) |
 | Sleep (18) | `Sleep` | `Seconds` |
 | Reboot (10) | `Reboot` | `Message` → `Script`. `ShutdownOnly` wird nicht abgebildet, Warnung |
-| Message (3) | fehlt | Warnung oder `PowerShell` mit `msg *`. Bitte entscheiden |
+| Message (3) | `PowerShell` | `msg.exe * /TIME:<ShowForSeconds> "<Message>"`, mit `RunAs=System`. `WaitForUser=true` wird zu `/W`, Hinweis im Bericht |
 
 - Deaktivierte Schritte (65×, `IsEnabled=false`) werden übersprungen.
 - `IsPostStep=true` (1×) wird ans Ende gestellt und bekommt eine Warnung.
@@ -112,12 +112,15 @@ Paketweite Bedingungen werden auf jeden Schritt übertragen und mit dessen eigen
    - Die Pakete werden nicht freigegeben (`ApprovedUtc = null`).
    - **Ersetzen** überschreibt Schritte und Erkennung des bestehenden Pakets und behält seine Id. So bleiben Zeitpläne, Verweise aus verschachtelten Paketen und die Historie erhalten. Die Freigabe fällt dabei weg, wie bei jeder Änderung.
    - Pakete aus der Bibliothek (`CatalogId` gesetzt) werden nicht ersetzt. Dort sind nur Umbenennen oder Überspringen möglich.
-5. **Tests in `tests/`:**
+   - **Schattenkopie beim Ersetzen:** Vor dem Überschreiben werden die bisherige Definition (Name, Version, Beschreibung, Ordner, Schritte, Voraussetzungen, Erkennung, Benutzerhinweis, Freigabe) als JSON in `Package.ReplacedDefinition` mit `ReplacedUtc` gesichert. „Ersetzen rückgängig“ auf der Paketseite stellt diesen Stand samt alter Freigabe wieder her. Mit der erneuten Freigabe wird die Kopie gelöscht. Es gibt nur eine Kopie pro Paket; ein zweites Ersetzen vor der Freigabe behält die älteste, also die zuletzt freigegebene. Dateien im Paket-Repository bleiben beim Ersetzen unberührt, deshalb sichert die Kopie nur die Datenbankfelder.
+6. **PDQ-Bibliothekspakete** (`LibraryPackageId` gesetzt, 77 im Export): In der Vorschau wird je Paket über `CatalogService.SearchAsync` (Name, ggf. Hersteller aus `LibraryVendors` der Datenbank) ein Treffer in der eigenen Bibliothek vorgeschlagen.
+   - Bei Treffer wird das Paket über `CatalogService.ImportAsync` aus der Bibliothek angelegt bzw. ein vorhandenes Bibliothekspaket verwendet. Verschachtelte Verweise zeigen dann darauf.
+   - Ohne Treffer wird normal importiert.
+   - Der Vorschlag ist in der Vorschau änderbar (anderer Eintrag oder „trotzdem importieren“), weil Namensähnlichkeit kein sicherer Treffer ist.
+7. **Tests in `tests/`:**
    - ein anonymisierter XML-Auszug und eine daraus gebaute Test-SQLite. Beide Leser müssen dasselbe Zwischenmodell liefern.
-   - Abgedeckt werden: jeder Schritttyp, Registry- und File-Bedingungen, eine OS-Liste, ein verschachteltes Paket, ein deaktivierter Schritt und eine Namenskollision.
+   - Abgedeckt werden: jeder Schritttyp, Registry- und File-Bedingungen, eine OS-Liste, ein verschachteltes Paket, ein deaktivierter Schritt und eine Namenskollision, Ersetzen mit Rückgängig und Bibliothekstreffer.
 
 ## Offene Entscheidungen
 
-- **PDQ-Bibliothekspakete (77):** Mit importieren oder auf passende Einträge aus `catalog/` verweisen?
-- **Message-Schritt:** weglassen oder als PowerShell-Ersatz?
 - **Ziellisten (14):** Sind sie außerhalb des Umfangs, oder sollen daraus statische Sammlungen werden?
