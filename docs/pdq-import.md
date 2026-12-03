@@ -4,6 +4,18 @@ Ziel: vorhandene PDQ-Deploy-Pakete aus dem XML-Export als `Package` mit `Package
 
 Grundlage ist ein echter Export: PDQ Deploy 20.2.31.0 mit 387 Paketen, 45 Ordnern, 14 Ziellisten und 914 Schritten.
 
+## Mögliche Quellen
+
+| Weg | Was | Vorteil | Nachteil |
+|---|---|---|---|
+| XML-Export (GUI oder `PDQDeploy ExportPackages`) | Offizielles Austauschformat, das PDQ selbst wieder importiert | Dokumentiert, stabil über Versionen hinweg (`MinimumVersion="18.0"`), keine Zugangsdaten, kein Zugriff auf den Server | Ohne Paket-IDs; CLI-Export nur mit Enterprise-Lizenz |
+| `Database.db` (SQLite, `%ProgramData%\Admin Arsenal\PDQ Deploy`) | Alle Daten: Pakete, Ordner, Variablen, Zeitpläne, Credentials | Echte IDs, also eindeutige verschachtelte Pakete; benutzerdefinierte Variablen | Schema undokumentiert und je Version anders; Lesen nur aus einer Kopie oder einem Backup (Sperren); enthält verschlüsselte Credentials, die nicht angefasst werden sollen |
+| `PDQDeploy ExportVariables` | Benutzerdefinierte Variablen als XML | Löst `$(…)` außer `$(Repository)` auf | Im Export kommt bisher nur `$(Repository)` vor, wird also nicht gebraucht |
+
+Was beim Import fehlt (Message-Schritt, Registry-Wertvergleich, Trennung Client/Server, „Stop Deployment with Success“), fehlt in Inventory, nicht in der Quelle. Eine andere Quelle ändert daran nichts.
+
+Empfehlung: Das XML ist der Hauptweg. `Database.db` lohnt nur, wenn sich das Auflösen verschachtelter Pakete über Pfade als unzuverlässig erweist. Dann eine Kopie der Datenbank ansehen und nur lesend auf die Tabellen für Pakete und Schritte zugreifen.
+
 ## Aufbau des Exports
 
 ```
