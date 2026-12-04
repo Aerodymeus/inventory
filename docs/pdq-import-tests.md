@@ -12,7 +12,9 @@ Die Testdatenbank ohne Pakete liegt als Sicherung unter `~/.local/share/Inventor
 - [ ] Baum der Vorschau mit ~400 Paketen: Ordner-Häkchen (alle/keine/teilweise), Tooltips mit Warnungen, Bedienbarkeit.
 - [ ] Namenskonflikte: Umbenennen (Vorschlag „Name (2)“, änderbar), Ersetzen, Überspringen, „für alle“.
 - [ ] Treffer in der Paketbibliothek: Stichproben, ob die Vorschläge passen; Abschalten des Vorschlags importiert das PDQ-Paket. Pakete aus der Bibliothek kommen mit deren eigener Freigabe.
-- [ ] Eingebettete Pakete (z. B. .NET Framework, VC++ Runtime) bekommen ebenfalls einen Vorschlag aus der Paketbibliothek (winget): Stichproben, ob Treffer passen und ob Fehltreffer auftreten.
+- [x] Eingebettete Pakete (z. B. .NET Framework, VC++ Runtime) bekommen ebenfalls einen Vorschlag aus der Paketbibliothek (winget): Stichproben, ob Treffer passen und ob Fehltreffer auftreten.
+  - 2026-12-04 mit der Datenbank-Kopie: 34 Vorschläge, alle plausibel („Mozilla Firefox“ → „Mozilla Firefox (de)“ prüfen). Kein Treffer für eingebettete Laufzeiten (.NET Framework, VC++ Runtime, .NET Desktop Runtime): ihre winget-Namen weichen ab („… Redistributable“).
+  - Danach verschärft: nur noch gleicher Name nach Entfernen von Version, Klammerzusätzen und Wörtern wie „64bit“, „Enterprise“. Dadurch fallen Fehltreffer weg („WinRAR Lizenz“ → WinRAR, „Citrix Workspace App … NICHT DEN INSTALLUSER AENDERN“), aber auch „Webex Meetings“, „TeamViewer 15“, „KeePass Password Safe“.
 - [ ] Nicht auflösbare verschachtelte Pakete (z. B. „Microsoft .NET Framework 4.6.1“, das doppelte „Moeschler\Neustart“ beim XML): Schritt entfällt, Hinweis im Ergebnis.
 - [ ] Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen; der Fehler steht im Ergebnis.
 - [ ] Paketliste: Ordnerspalte, Umschalten Liste/Baum, Ansicht und zugeklappte Ordner bleiben nach Neuladen erhalten.

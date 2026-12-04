@@ -116,23 +116,33 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         }
         foreach (var row in rows)
         {
-            var wanted = Key(Regex.Replace(row.Item.Package.Name, @"\(.*?\)", ""));
-            if (wanted.Length < 3)
+            var words = Words(row.Item.Package.Name);
+            if (Key(string.Concat(words)).Length < 3)
                 continue;
             var candidates = known;
             try
             {
-                candidates = [.. known, .. (await catalog.SearchAsync(Regex.Replace(row.Item.Package.Name, @"\(.*?\)", "").Trim(), 20, ct)).Select(i => i.Entry)];
+                candidates = [.. known, .. (await catalog.SearchAsync(string.Join(' ', words), 20, ct)).Select(i => i.Entry)];
             }
             catch (Exception e) when (e is RemoteException or HttpRequestException or IOException or InvalidOperationException or TaskCanceledException)
             {
             }
-            // Gleicher Name oder der PDQ-Name beginnt mit dem Bibliotheksnamen ("Mozilla Firefox ESR" → "Mozilla Firefox"); der längste gewinnt.
-            row.CatalogMatch = candidates.FirstOrDefault(e => Key(e.Name) == wanted)
-                ?? candidates.Where(e => Key(e.Name).Length >= 4 && wanted.StartsWith(Key(e.Name), StringComparison.Ordinal)).MaxBy(e => e.Name.Length);
+            // Nur gleiche Namen nach dem Bereinigen: "WinRAR Lizenz" ist kein WinRAR-Installer, "Java 10" kein "Java 8".
+            row.CatalogMatch = candidates.FirstOrDefault(e => SameProgram(row.Item.Package.Name, e.Name));
             row.UseCatalog = row.CatalogMatch is not null;
         }
     }
+
+    /// <summary>Gleicher Programmname, abgesehen von Version, Klammerzusätzen und Zusätzen wie "64bit" oder "Enterprise".</summary>
+    public static bool SameProgram(string pdqName, string catalogName) =>
+        Key(string.Concat(Words(pdqName))) is { Length: >= 3 } key && key == Key(string.Concat(Words(catalogName)));
+
+    private static readonly HashSet<string> NoiseWords = new(["x64", "x86", "64bit", "32bit", "64-bit", "32-bit", "enterprise", "for", "business", "app", "client"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Name ohne Klammerzusätze, Versionsnummern (1.2, 26.003.22110) und Zusätze wie "64bit" oder "Enterprise".</summary>
+    private static List<string> Words(string name) =>
+        [.. Regex.Replace(name, @"\(.*?\)", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(w => !Regex.IsMatch(w, @"^v?\d+(\.\d+)+$") && !NoiseWords.Contains(w))];
 
     private static string Key(string name) => new([.. name.ToLowerInvariant().Where(char.IsLetterOrDigit)]);
 
