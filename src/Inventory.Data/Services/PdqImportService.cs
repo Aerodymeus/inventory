@@ -85,7 +85,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             taken.Add(row.Name);
             rows.Add(row);
         }
-        await SuggestCatalogAsync(rows.Where(r => r.Item.Library).ToList(), ct);
+        // Bibliothekspakete und eingebettete Pakete (typisch Laufzeiten wie .NET oder VC++) gibt es oft fertig über winget.
+        var embedded = items.SelectMany(i => i.Nested).Select(n => n.Target).OfType<PdqImportItem>().ToHashSet();
+        await SuggestCatalogAsync(rows.Where(r => r.Item.Library || embedded.Contains(r.Item)).ToList(), ct);
         return new PdqPreview(rows, repository, warning);
     }
 

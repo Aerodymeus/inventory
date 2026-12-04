@@ -12,6 +12,7 @@ Die Testdatenbank ohne Pakete liegt als Sicherung unter `~/.local/share/Inventor
 - [ ] Baum der Vorschau mit ~400 Paketen: Ordner-Häkchen (alle/keine/teilweise), Tooltips mit Warnungen, Bedienbarkeit.
 - [ ] Namenskonflikte: Umbenennen (Vorschlag „Name (2)“, änderbar), Ersetzen, Überspringen, „für alle“.
 - [ ] Treffer in der Paketbibliothek: Stichproben, ob die Vorschläge passen; Abschalten des Vorschlags importiert das PDQ-Paket. Pakete aus der Bibliothek kommen mit deren eigener Freigabe.
+- [ ] Eingebettete Pakete (z. B. .NET Framework, VC++ Runtime) bekommen ebenfalls einen Vorschlag aus der Paketbibliothek (winget): Stichproben, ob Treffer passen und ob Fehltreffer auftreten.
 - [ ] Nicht auflösbare verschachtelte Pakete (z. B. „Microsoft .NET Framework 4.6.1“, das doppelte „Moeschler\Neustart“ beim XML): Schritt entfällt, Hinweis im Ergebnis.
 - [ ] Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen; der Fehler steht im Ergebnis.
 - [ ] Paketliste: Ordnerspalte, Umschalten Liste/Baum, Ansicht und zugeklappte Ordner bleiben nach Neuladen erhalten.
