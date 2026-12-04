@@ -200,6 +200,7 @@
             return;
         try
         {
+            await CollectionService.CheckParentAsync(Collection?.Id, _parentId);
             var saved = await CollectionService.SaveAsync(Collection?.Id, _name, _description, IsDynamic, _matchAll, _rules);
             await Maintenance.SetAsync(saved.Id, _window);
             await CollectionService.SetParentAsync(saved.Id, _parentId);

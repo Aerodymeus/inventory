@@ -115,17 +115,29 @@ public sealed class CollectionService(IDbContextFactory<InventoryDbContext> dbFa
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var collection = await db.Collections.FindAsync([id], ct) ?? throw new KeyNotFoundException(L["Collection {0} not found", id]);
-        if (parentId is { } start)
-        {
-            var parents = await db.Collections.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.ParentId, ct);
-            if (!parents.ContainsKey(start))
-                throw new InvalidOperationException(L["The parent collection does not exist (anymore)."]);
-            for (int? current = start; current is { } node; current = parents.GetValueOrDefault(node))
-                if (node == id)
-                    throw new InvalidOperationException(L["A collection cannot be placed below itself."]);
-        }
+        await CheckParentAsync(db, id, parentId, ct);
         collection.ParentId = parentId;
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Prüft vor dem Speichern, ob <see cref="SetParentAsync"/> gelingen würde; <paramref name="id"/> null = neue Sammlung.</summary>
+    /// <exception cref="InvalidOperationException">Die übergeordnete Sammlung fehlt oder läge unterhalb dieser.</exception>
+    public async Task CheckParentAsync(int? id, int? parentId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await CheckParentAsync(db, id, parentId, ct);
+    }
+
+    private async Task CheckParentAsync(InventoryDbContext db, int? id, int? parentId, CancellationToken ct)
+    {
+        if (parentId is not { } start)
+            return;
+        var parents = await db.Collections.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.ParentId, ct);
+        if (!parents.ContainsKey(start))
+            throw new InvalidOperationException(L["The parent collection does not exist (anymore)."]);
+        for (int? current = start; current is { } node; current = parents.GetValueOrDefault(node))
+            if (node == id)
+                throw new InvalidOperationException(L["A collection cannot be placed below itself."]);
     }
 
     public async Task<int> AddMembersAsync(int collectionId, IEnumerable<int> computerIds, CancellationToken ct = default)

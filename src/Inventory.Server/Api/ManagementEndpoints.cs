@@ -31,6 +31,8 @@ public static class ManagementEndpoints
 
     public sealed record CollectionRequest(string Name, string? Description, bool IsDynamic, bool MatchAll = true, List<CollectionRule>? Rules = null, MaintenanceWindow? MaintenanceWindow = null, int? ParentId = null);
 
+    public sealed record ParentRequest(int? ParentId);
+
     public sealed record CollectionDto(int Id, string Name, string? Description, bool IsDynamic, bool MatchAll, List<CollectionRule> Rules, int Computers, MaintenanceWindow? MaintenanceWindow = null, int? ParentId = null);
 
     public sealed record CollectionDetailDto(int Id, string Name, string? Description, bool IsDynamic, bool MatchAll, List<CollectionRule> Rules, List<int> ComputerIds, MaintenanceWindow? MaintenanceWindow = null, int? ParentId = null);
@@ -345,8 +347,7 @@ public static class ManagementEndpoints
         {
             if (string.IsNullOrWhiteSpace(request.Name))
                 throw new ArgumentException("name is required");
-            if (request.ParentId is { } parentId && await service.GetAsync(parentId, ct) is null)
-                throw new ArgumentException("parentId does not exist");
+            await service.CheckParentAsync(null, request.ParentId, ct);
             var c = await service.SaveAsync(null, request.Name, request.Description, request.IsDynamic, request.MatchAll, request.Rules ?? [], ct);
             await maintenance.SetAsync(c.Id, request.MaintenanceWindow, ct);
             await service.SetParentAsync(c.Id, request.ParentId, ct);
@@ -358,12 +359,24 @@ public static class ManagementEndpoints
         {
             if (string.IsNullOrWhiteSpace(request.Name))
                 throw new ArgumentException("name is required");
+            // Vor dem Speichern prüfen, damit ein ungültiger Parent nicht die übrigen Änderungen halb gespeichert zurücklässt.
+            await service.CheckParentAsync(id, request.ParentId, ct);
             var c = await service.SaveAsync(id, request.Name, request.Description, request.IsDynamic, request.MatchAll, request.Rules ?? [], ct);
             await maintenance.SetAsync(id, request.MaintenanceWindow, ct);
-            await service.SetParentAsync(id, request.ParentId, ct);
+            // Ohne parentId bleibt die Sammlung, wo sie ist; Verschieben auf die oberste Ebene geht über PUT …/parent.
+            if (request.ParentId is not null)
+                await service.SetParentAsync(id, request.ParentId, ct);
             await audit.LogAsync(http.Actor(), "Collection changed via API", c.Name, ct);
-            return Results.Ok(new CollectionDto(c.Id, c.Name, c.Description, c.IsDynamic, c.MatchAll, c.Rules, (await service.GetMemberIdsAsync(id, ct)).Count, MaintenanceService.Normalize(request.MaintenanceWindow), request.ParentId));
-        }).WithSummary("Change collection").WithDescription("Name, description, matchAll, rules, maintenanceWindow (omitting it removes the window) and parentId (omitting it moves the collection to the top level); whether a collection is dynamic cannot be changed afterwards.").Produces<CollectionDto>().Produces(404);
+            return Results.Ok(new CollectionDto(c.Id, c.Name, c.Description, c.IsDynamic, c.MatchAll, c.Rules, (await service.GetMemberIdsAsync(id, ct)).Count, MaintenanceService.Normalize(request.MaintenanceWindow), request.ParentId ?? c.ParentId));
+        }).WithSummary("Change collection").WithDescription("Name, description, matchAll, rules, maintenanceWindow (omitting it removes the window) and parentId (omitting it keeps the current parent; to move to the top level use PUT /api/collections/{id}/parent); whether a collection is dynamic cannot be changed afterwards.").Produces<CollectionDto>().Produces(400).Produces(404);
+
+        collections.MapPut("{id:int}/parent", async (int id, ParentRequest request, CollectionService service, AuditService audit, HttpContext http, CancellationToken ct) =>
+        {
+            var c = await service.GetAsync(id, ct) ?? throw new KeyNotFoundException($"Collection {id} not found");
+            await service.SetParentAsync(id, request.ParentId, ct);
+            await audit.LogAsync(http.Actor(), "Collection moved via API", c.Name, ct);
+            return Results.NoContent();
+        }).WithSummary("Move collection in the tree").WithDescription("parentId: the new parent, null = top level. Only for the tree view; membership is not affected.").Produces(204).Produces(400).Produces(404);
 
         collections.MapDelete("{id:int}", async (int id, CollectionService service, AuditService audit, HttpContext http, CancellationToken ct) =>
         {
