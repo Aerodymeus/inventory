@@ -314,6 +314,30 @@ public class PdqImportTests
     }
 
     [Fact]
+    public async Task Embedded_packages_are_matched_against_the_package_library_too()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var source = new CatalogTests.FakeCatalog();
+            source.Publish("Vendor.Viewer", "Viewer", "2.0", "/qn");
+            source.Publish("Vendor.Reboot", "Neustart", "1.0", "/qn");
+            var catalog = new CatalogService(db, source, packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", Repository);
+
+            // Viewer ist im Bundle eingebettet; die beiden "Neustart" sind es nicht (der Verweis ist mehrdeutig).
+            Assert.Equal("Viewer", preview.Rows.Single(r => r.Item.Package.Name == "Viewer").CatalogMatch?.Name);
+            Assert.All(preview.Rows.Where(r => r.Item.Package.Name == "Neustart"), r => Assert.Null(r.CatalogMatch));
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Import_can_copy_installers_into_the_package_repository()
     {
         using var db = new TestDb();
