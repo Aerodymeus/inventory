@@ -313,6 +313,19 @@ public class PdqImportTests
         }
     }
 
+    [Theory]
+    [InlineData("Mozilla Firefox 161.0", "Mozilla Firefox", true)]
+    [InlineData("Google Chrome Enterprise 150.0.7871.125", "Google Chrome", true)]
+    [InlineData("Notepad++ (64-bit) 8.9.9.1", "Notepad++", true)]
+    [InlineData("Omnissa Horizon Client 64bit 8.20.1", "Omnissa Horizon Client", true)]
+    [InlineData("Java 8 (64-bit) 8.0.4310.10", "Java 8", true)]
+    [InlineData("Java 10 (64-bit) 10.0.2.0.1", "Java 8", false)]
+    [InlineData("WinRAR Lizenz", "WinRAR", false)]
+    [InlineData("Uninstall Mozilla Firefox 1.4", "Mozilla Firefox", false)]
+    [InlineData("Citrix Workspace App 26.10.0.31 NICHT DEN INSTALLUSER AENDERN!!!", "Citrix Workspace", false)]
+    public void Package_library_matches_need_the_same_program_name(string pdqName, string catalogName, bool expected) =>
+        Assert.Equal(expected, PdqImportService.SameProgram(pdqName, catalogName));
+
     [Fact]
     public async Task Embedded_packages_are_matched_against_the_package_library_too()
     {
