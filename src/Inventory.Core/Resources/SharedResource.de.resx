@@ -9773,4 +9773,22 @@
   <data name="… {0} lines" xml:space="preserve">
     <value>… {0} Zeilen</value>
   </data>
+  <data name="Sub-collections of {0}" xml:space="preserve">
+    <value>Untergeordnete Sammlungen von {0}</value>
+  </data>
+  <data name="Its sub-collections move up one level." xml:space="preserve">
+    <value>Untergeordnete Sammlungen rücken eine Ebene nach oben.</value>
+  </data>
+  <data name="Parent collection" xml:space="preserve">
+    <value>Übergeordnete Sammlung</value>
+  </data>
+  <data name="Only for the tree view; does not change the members." xml:space="preserve">
+    <value>Nur für die Baumansicht; ändert die Mitglieder nicht.</value>
+  </data>
+  <data name="The parent collection does not exist (anymore)." xml:space="preserve">
+    <value>Die übergeordnete Sammlung existiert nicht (mehr).</value>
+  </data>
+  <data name="A collection cannot be placed below itself." xml:space="preserve">
+    <value>Eine Sammlung kann nicht unter sich selbst eingeordnet werden.</value>
+  </data>
 </root>

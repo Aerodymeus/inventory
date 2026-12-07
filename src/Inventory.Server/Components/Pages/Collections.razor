@@ -6,6 +6,7 @@
 @inject Display Display
 @inject Access Access
 @inject Auditor Audit
+@inject ViewSettings Settings
 
 <PageTitle>@L["Collections"] – Inventory</PageTitle>
 
@@ -22,39 +23,52 @@
     @L["Static collections contain explicitly assigned computers (assigned from the computer list). Dynamic collections fill themselves through rules on the inventory data and are up to date after every scan."]
 </MudText>
 
-<MudDataGrid T="CollectionSummary" Items="_collections" Dense="true" Hover="true" SortMode="SortMode.None">
+<MudDataGrid T="Row" Items="_rows" Dense="true" Hover="true" SortMode="SortMode.None">
     <Columns>
         <TemplateColumn Title="@L["Name"]">
-            <CellTemplate><MudLink Href="@($"computers?collection={context.Item.Collection.Id}")">@context.Item.Collection.Name</MudLink></CellTemplate>
+            <CellTemplate>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="0" Style="@($"padding-inline-start: {context.Item.Depth * 24}px")">
+                    @if (context.Item.HasChildren)
+                    {
+                        <MudIconButton Icon="@(_collapsed.Contains(context.Item.Summary.Collection.Id) ? Icons.Material.Filled.ChevronRight : Icons.Material.Filled.ExpandMore)" Size="Size.Small" Class="tree-toggle"
+                                       aria-expanded="@(_collapsed.Contains(context.Item.Summary.Collection.Id) ? "false" : "true")" aria-label="@L["Sub-collections of {0}", context.Item.Summary.Collection.Name]" OnClick="@(() => ToggleAsync(context.Item.Summary.Collection.Id))" />
+                    }
+                    else
+                    {
+                        <span class="tree-toggle"></span>
+                    }
+                    <MudLink Href="@($"computers?collection={context.Item.Summary.Collection.Id}")">@context.Item.Summary.Collection.Name</MudLink>
+                </MudStack>
+            </CellTemplate>
         </TemplateColumn>
         <TemplateColumn Title="@L["Type"]">
             <CellTemplate>
-                <MudChip T="string" Size="Size.Small" Color="@(context.Item.Collection.IsDynamic ? Color.Info : Color.Default)">
-                    @(context.Item.Collection.IsDynamic ? L["dynamic"] : L["static"])
+                <MudChip T="string" Size="Size.Small" Color="@(context.Item.Summary.Collection.IsDynamic ? Color.Info : Color.Default)">
+                    @(context.Item.Summary.Collection.IsDynamic ? L["dynamic"] : L["static"])
                 </MudChip>
             </CellTemplate>
         </TemplateColumn>
         <TemplateColumn Title="@L["Maintenance window"]" Sortable="false">
-            <CellTemplate>@(context.Item.Collection.MaintenanceWindow is { } window ? Display.Window(window) : "")</CellTemplate>
+            <CellTemplate>@(context.Item.Summary.Collection.MaintenanceWindow is { } window ? Display.Window(window) : "")</CellTemplate>
         </TemplateColumn>
-        <PropertyColumn Property="c => c.Count" Title="@L["Computers"]" />
+        <PropertyColumn Property="c => c.Summary.Count" Title="@L["Computers"]" />
         <TemplateColumn Title="@L["Rules / description"]">
             <CellTemplate>
-                @if (context.Item.Collection.IsDynamic)
+                @if (context.Item.Summary.Collection.IsDynamic)
                 {
-                    <ClampedText Text="@Describe(context.Item.Collection)" />
+                    <ClampedText Text="@Describe(context.Item.Summary.Collection)" />
                 }
                 else
                 {
-                    <ClampedText Text="@context.Item.Collection.Description" />
+                    <ClampedText Text="@context.Item.Summary.Collection.Description" />
                 }
             </CellTemplate>
         </TemplateColumn>
         <TemplateColumn CellStyle="width: 1%; white-space: nowrap">
             <CellTemplate>
                 <Permitted Key="@Permissions.CollectionsEdit">
-                    <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@L["Edit"]" OnClick="@(() => EditAsync(context.Item.Collection, context.Item.Collection.IsDynamic))" /></MudTooltip>
-                    <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@L["Delete"]" OnClick="@(() => DeleteAsync(context.Item.Collection))" /></MudTooltip>
+                    <MudTooltip Text="@L["Edit"]"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@($"{L["Edit"]} {context.Item.Summary.Collection.Name}")" OnClick="@(() => EditAsync(context.Item.Summary.Collection, context.Item.Summary.Collection.IsDynamic))" /></MudTooltip>
+                    <MudTooltip Text="@L["Delete"]"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"{L["Delete"]} {context.Item.Summary.Collection.Name}")" OnClick="@(() => DeleteAsync(context.Item.Summary.Collection))" /></MudTooltip>
                 </Permitted>
             </CellTemplate>
         </TemplateColumn>
@@ -65,9 +79,57 @@
 </MudDataGrid>
 
 @code {
-    private List<CollectionSummary> _collections = [];
+    private sealed record Row(CollectionSummary Summary, int Depth, bool HasChildren);
 
-    protected override async Task OnInitializedAsync() => _collections = await CollectionService.ListAsync();
+    private List<CollectionSummary> _collections = [];
+    private List<Row> _rows = [];
+
+    private const string CollapsedKey = "collections:collapsed";
+    // Gemerkt werden die zugeklappten, damit neue Sammlungen aufgeklappt erscheinen.
+    private HashSet<int> _collapsed = [];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        _collapsed = await Settings.GetAsync<HashSet<int>>(CollapsedKey) ?? [];
+        Rebuild();
+        StateHasChanged();
+    }
+
+    private async Task ToggleAsync(int id)
+    {
+        if (!_collapsed.Remove(id))
+            _collapsed.Add(id);
+        await Settings.SetAsync(CollapsedKey, _collapsed);
+        Rebuild();
+    }
+
+    // Tiefensuche, je Ebene nach Name (ListAsync liefert schon sortiert). Eine Sammlung, deren übergeordnete nicht (mehr) in der Liste ist, steht oben.
+    private void Rebuild()
+    {
+        var ids = _collections.Select(c => c.Collection.Id).ToHashSet();
+        var byParent = _collections.ToLookup(c => c.Collection.ParentId is { } p && ids.Contains(p) ? p : (int?)null);
+        _rows = [];
+        void Walk(int? parent, int depth)
+        {
+            foreach (var item in byParent[parent])
+            {
+                var id = item.Collection.Id;
+                var hasChildren = byParent[id].Any();
+                _rows.Add(new Row(item, depth, hasChildren));
+                if (hasChildren && !_collapsed.Contains(id))
+                    Walk(id, depth + 1);
+            }
+        }
+        Walk(null, 0);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _collections = await CollectionService.ListAsync();
+        Rebuild();
+    }
 
     private string Describe(Collection collection) =>
         string.Join(collection.MatchAll ? $" {L["AND"]} " : $" {L["OR"]} ", collection.Rules.Select(r =>
@@ -86,15 +148,20 @@
         var title = collection?.Name ?? (isDynamic ? L["Dynamic collection"] : L["Static collection"]);
         var dialog = await Dialogs.ShowAsync<EditCollectionDialog>(title, parameters, new DialogOptions { FullWidth = true, MaxWidth = isDynamic ? MaxWidth.Medium : MaxWidth.Small });
         if (await dialog.Result is { Canceled: false })
+        {
             _collections = await CollectionService.ListAsync();
+            Rebuild();
+        }
     }
 
     private async Task DeleteAsync(Collection collection)
     {
         if (!await Access.DemandAsync(Permissions.CollectionsEdit))
             return;
-        var confirmed = await Dialogs.ShowMessageBoxAsync(L["Delete collection"],
-            L["Really delete \"{0}\"? The computers themselves are kept.", collection.Name], yesText: L["Delete"], cancelText: L["Cancel"]);
+        var message = L["Really delete \"{0}\"? The computers themselves are kept.", collection.Name].Value;
+        if (_collections.Any(c => c.Collection.ParentId == collection.Id))
+            message += " " + L["Its sub-collections move up one level."];
+        var confirmed = await Dialogs.ShowMessageBoxAsync(L["Delete collection"], message, yesText: L["Delete"], cancelText: L["Cancel"]);
         if (confirmed != true)
             return;
         try
@@ -110,5 +177,6 @@
         await Audit.LogAsync(L["Collection deleted"], collection.Name);
         Snackbar.Add(L["Collection deleted."], Severity.Success);
         _collections = await CollectionService.ListAsync();
+        Rebuild();
     }
 }
