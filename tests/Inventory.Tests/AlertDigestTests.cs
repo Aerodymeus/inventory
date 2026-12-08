@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Inventory.Contracts;
 using Inventory.Core.Model;
 using Inventory.Data.Services;
 using Inventory.Remoting;
@@ -127,6 +128,63 @@ public partial class AlertTests
         var firewall = rig.Webhook.Sent.Select(s => JsonDocument.Parse(s.Json).RootElement)
             .Last(m => m.GetProperty("items")[0].GetProperty("name").GetString() == "Firewall").GetProperty("items")[0];
         Assert.Equal(("Firewall off (1 resolved)", "0 open"), (firewall.GetProperty("detail").GetString(), firewall.GetProperty("value").GetString()));
+    }
+
+    [Fact]
+    public async Task Stopped_automatic_services_are_reported_unless_they_rest_on_purpose()
+    {
+        using var rig = new Rig();
+        var (pc, scanned) = await TwoComputersAsync(rig);
+        await UpdateAsync(rig, pc, c =>
+        {
+            ComputerWindowsService Service(string name, string state = "Stopped", string mode = "Auto", bool? delayed = false, bool? trigger = false, int? exit = 1)
+                => new() { Name = name, DisplayName = name == "Spooler" ? "Druckwarteschlange" : name, State = state, StartMode = mode, DelayedStart = delayed, TriggerStart = trigger, ExitCode = exit };
+            c.Services.Add(Service("Spooler", exit: 1067));
+            c.Services.Add(Service("gupdate", delayed: true, exit: 0));
+            c.Services.Add(Service("MyAgent", delayed: true));
+            c.Services.Add(Service("TrigSvc", trigger: true, exit: 0));
+            c.Services.Add(Service("CleanSvc", exit: 0));
+            c.Services.Add(Service("NeverSvc", exit: 1077));
+            // NTSTATUS-artig: höchstes Bit gesetzt, als int negativ.
+            c.Services.Add(Service("NtSvc", exit: unchecked((int)0xC0000005)));
+            // Ein älterer Agent liefert keine Startdetails: Dann zählt nur die Ausnahmeliste.
+            c.Services.Add(Service("OldAgentSvc", delayed: null, trigger: null, exit: null));
+            c.Services.Add(Service("ManualSvc", mode: "Manual"));
+            c.Services.Add(Service("RunningSvc", state: "Running"));
+        });
+
+        async Task<string[]> FindAsync(AlertCheckSettings? check = null) =>
+            (await rig.Alerts.PreviewAsync(new AlertRule { Name = "", Kind = AlertKind.ServiceStopped, Check = check })).Findings
+                .Select(f => $"{f.Detail}|{f.Value}|{f.Level}").Order().ToArray();
+
+        Assert.Equal(["Druckwarteschlange (Spooler)|stopped, exit 1067|Error", "NeverSvc|stopped, exit 1077|Warning", "NtSvc|stopped, exit 0xC0000005|Error",
+            "OldAgentSvc|stopped|Warning"], await FindAsync());
+        var spooler = (await rig.Alerts.PreviewAsync(new AlertRule { Name = "", Kind = AlertKind.ServiceStopped })).Findings.First(f => f.Key.EndsWith("/Spooler"));
+        Assert.Equal($"computers/{pc}?tab=services", spooler.Path);
+        // Eigene Liste: Auch verzögerte und sauber beendete Dienste zählen, Platzhalter und Anzeigenamen gehen.
+        Assert.Equal(["CleanSvc|stopped|Warning", "MyAgent|stopped, exit 1|Error"], await FindAsync(new AlertCheckSettings { Services = "my*, cleansvc" }));
+        Assert.Equal(["Druckwarteschlange (Spooler)|stopped, exit 1067|Error"], await FindAsync(new AlertCheckSettings { Services = "Druck*" }));
+        Assert.Equal(["NeverSvc|stopped, exit 1077|Warning"], await FindAsync(new AlertCheckSettings { Exclude = "Spooler; old*; nt*" }));
+
+        // Gespeichert wird die Liste einheitlich.
+        var rule = await rig.Alerts.SaveAsync(new AlertRule { Name = "Dienste", Kind = AlertKind.ServiceStopped,
+            Check = new AlertCheckSettings { Services = " Spooler ;\nMy*,, spooler", Exclude = "" } }, []);
+        Assert.Equal(("Spooler, My*", null), (rule.Check!.Services, rule.Check.Exclude));
+        Assert.Equal(AlertCheckSettings.DefaultServiceExclusions, AlertCheckSettings.Default(AlertKind.ServiceStopped).Exclude);
+
+        // Was der Agent liefert, kommt über die Speicherung des Scans bei der Prüfung an.
+        await new InventoryStore(rig.Db).SaveAsync(scanned, new InventoryData
+        {
+            ComputerName = "PC-02",
+            Services =
+            [
+                new ServiceItem { Name = "Crash", State = "Stopped", StartMode = "Auto", DelayedStart = false, TriggerStart = false, ExitCode = 1067 },
+                new ServiceItem { Name = "Later", State = "Stopped", StartMode = "Auto", DelayedStart = true, TriggerStart = false, ExitCode = 1067 },
+                new ServiceItem { Name = "OnDemand", State = "Stopped", StartMode = "Auto", DelayedStart = false, TriggerStart = true, ExitCode = 0 },
+            ],
+        });
+        var fromScan = (await rig.Alerts.PreviewAsync(new AlertRule { Name = "", Kind = AlertKind.ServiceStopped })).Findings.Where(f => f.ComputerId == scanned);
+        Assert.Equal(["Crash|stopped, exit 1067|Error"], fromScan.Select(f => $"{f.Detail}|{f.Value}|{f.Level}").ToArray());
     }
 
     [Fact]

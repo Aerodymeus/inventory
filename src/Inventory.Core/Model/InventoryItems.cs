@@ -65,6 +65,15 @@ public class ComputerWindowsService
     public string? State { get; set; }
     public string? StartMode { get; set; }
     public string? Account { get; set; }
+    /// <summary>Automatisch, aber verzögert; null, wenn der Agent es nicht liefert.</summary>
+    public bool? DelayedStart { get; set; }
+    /// <summary>Startet auf ein Ereignis hin; null, wenn der Agent es nicht liefert.</summary>
+    public bool? TriggerStart { get; set; }
+    /// <summary>Exit-Code des letzten Laufs (UInt32 mit allen Bits, hohe Werte also negativ); 0 = sauber beendet.</summary>
+    public int? ExitCode { get; set; }
+
+    /// <summary>Ein Exit-Code zum Anzeigen: Win32-Codes dezimal, NTSTATUS-artige (höchstes Bit gesetzt) als Hex wie 0xC0000005.</summary>
+    public static string ExitCodeText(int code) => code < 0 ? $"0x{unchecked((uint)code):X8}" : code.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 
 public class ComputerLocalUser
