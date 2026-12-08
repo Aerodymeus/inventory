@@ -48,6 +48,7 @@ public class AlertTests
     {
         using var rig = new Rig();
         await rig.ChannelAsync();
+        await new SettingsService(rig.Db).SetAsync(SettingKeys.AgentServerUrl, "https://inventory.example.local:5100/");
         var added = await rig.Computers.ImportAsync("pc-01 pc-02 pc-03");
         var collection = await rig.Collections.SaveAsync(null, "Ohne Virenschutz", null, false, true, []);
         await rig.Collections.AddMembersAsync(collection.Id, [added[0].Id]);
@@ -63,7 +64,11 @@ public class AlertTests
         Assert.Equal(0, await rig.NextAsync());
 
         Assert.Equal(["AV: 2 new in \"Ohne Virenschutz\""], rig.Titles);
-        Assert.Contains("pc-02, pc-03", rig.Webhook.Sent.Single().Json);
+        // Die neuen Mitglieder stehen als Zeilen mit Link auf den Rechner in der Nachricht, die Regel daneben.
+        var sent = System.Text.Json.JsonDocument.Parse(rig.Webhook.Sent.Single().Json).RootElement;
+        Assert.Equal(["pc-02", "pc-03"], sent.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("name").GetString()).ToArray());
+        Assert.EndsWith($"/computers/{added[1].Id}", sent.GetProperty("items")[0].GetProperty("link").GetString());
+        Assert.Equal("AV", sent.GetProperty("rule").GetString());
 
         // Wer die Sammlung verlässt und wiederkommt, wird erneut gemeldet.
         await rig.Collections.RemoveMembersAsync(collection.Id, [added[1].Id]);
@@ -288,6 +293,29 @@ public class AlertTests
         await rig.Collections.DeleteAsync(second.Id);
         Assert.Equal(0, await rig.NextAsync());
         Assert.Null((await rig.Alerts.ListAsync()).Single().Collection);
+    }
+
+    [Fact]
+    public async Task Long_lists_stop_after_twenty_rows_and_count_the_rest()
+    {
+        using var rig = new Rig();
+        await rig.ChannelAsync();
+        var added = await rig.Computers.ImportAsync(string.Join(" ", Enumerable.Range(1, 25).Select(i => $"pc-{i:00}")));
+        await rig.Alerts.SaveAsync(new AlertRule { Name = "Scan", Kind = AlertKind.ScanErrors, Threshold = 1 }, []);
+        await rig.Alerts.SaveAsync(new AlertRule { Name = "Verteilung", Kind = AlertKind.DeploymentFailed }, []);
+        await rig.Alerts.EvaluateAsync();
+
+        await using (var db = rig.Db.CreateDbContext())
+        {
+            await db.Computers.ExecuteUpdateAsync(s => s.SetProperty(c => c.LastScanError, "RPC server unavailable"));
+        }
+        rig.Time.Advance(TimeSpan.FromSeconds(10));
+        await AddDeploymentAsync(rig, "Groß", Enumerable.Repeat(TargetStatus.Failed, 23).ToArray());
+        Assert.Equal(2, await rig.NextAsync());
+
+        var counts = rig.Webhook.Sent.Select(s => System.Text.Json.JsonDocument.Parse(s.Json).RootElement)
+            .Select(e => (e.GetProperty("items").GetArrayLength(), e.GetProperty("more").GetInt32())).ToList();
+        Assert.Equal([(20, 5), (20, 3)], counts);
     }
 
     [Fact]
