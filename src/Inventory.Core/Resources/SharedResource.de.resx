@@ -10345,6 +10345,7 @@
   </data>
   <data name="A collection cannot be placed below itself." xml:space="preserve">
     <value>Eine Sammlung kann nicht unter sich selbst eingeordnet werden.</value>
+  </data>
   <data name="Tree view" xml:space="preserve">
     <value>Baumansicht</value>
   </data>
@@ -10536,9 +10537,6 @@
   </data>
   <data name="cannot be checked" xml:space="preserve">
     <value>nicht prüfbar</value>
-  </data>
-  <data name="Check" xml:space="preserve">
-    <value>Prüfen</value>
   </data>
   <data name="Compares the program of each package with the installed software of the computers, from the scans of Inventory and optionally from PDQ Inventory. Packages that only run scripts or uninstall something cannot be checked this way." xml:space="preserve">
     <value>Vergleicht das Programm jedes Pakets mit der installierten Software der Rechner, aus den Scans von Inventory und optional aus PDQ Inventory. Pakete, die nur Skripte ausführen oder etwas deinstallieren, lassen sich so nicht prüfen.</value>
