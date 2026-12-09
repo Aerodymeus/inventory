@@ -326,6 +326,65 @@ public class PdqImportTests
     public void Package_library_matches_need_the_same_program_name(string pdqName, string catalogName, bool expected) =>
         Assert.Equal(expected, PdqImportService.SameProgram(pdqName, catalogName));
 
+    [Theory]
+    [InlineData("Greenshot 1.3.328", "Greenshot 1.2.10.6", true)]
+    [InlineData("Notepad++ (64-bit) 8.9.9.1", "Notepad++ (x64)", true)]
+    [InlineData("7-Zip 26.6", "7-Zip 26.06 (x64 edition)", true)]
+    [InlineData("Microsoft Edge for Business 150.0", "Microsoft Edge", true)]
+    [InlineData("PDQ Deploy 20.2.31.0", "PDQ Inventory", false)]
+    [InlineData("Java 10 (64-bit) 10.0.2.0", "Java 8 Update 513 (64-bit)", false)]
+    [InlineData("SQL Server Management Studio 22.12.1", "Greenshot", false)]
+    public void Packages_are_matched_to_installed_programs_by_their_words(string package, string program, bool expected) =>
+        Assert.Equal(expected, PdqSoftware.Matches(PdqSoftware.Words(package), PdqSoftware.Words(program)));
+
+    [Fact]
+    public async Task Installed_software_from_inventory_and_pdq_inventory_is_counted_per_computer()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        var pdqPath = Path.Combine(Path.GetTempPath(), $"pdqinv-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var context = db.CreateDbContext())
+            {
+                var pc = new Computer { Name = "PC-01" };
+                context.Computers.Add(pc);
+                await context.SaveChangesAsync();
+                context.Software.Add(new ComputerSoftware { ComputerId = pc.Id, Name = "Viewer 1.2" });
+                await context.SaveChangesAsync();
+            }
+            using (var pdq = new SqliteConnection($"Data Source={pdqPath};Pooling=False"))
+            {
+                pdq.Open();
+                Exec(pdq, """
+                    CREATE TABLE DatabaseInfo (Version TEXT); INSERT INTO DatabaseInfo VALUES ('20.2.31.0');
+                    CREATE TABLE Computers (ComputerId INTEGER, Name TEXT, SuccessfulScanDate TEXT);
+                    CREATE TABLE Applications (ComputerId INTEGER, Name TEXT);
+                    INSERT INTO Computers VALUES (1, 'pc-01.firma.local', '2026-12-01 10:00:00'), (2, 'PC-02', NULL);
+                    INSERT INTO Applications VALUES (1, 'Viewer 1.3 (x64)'), (2, 'Viewer 1.3 (x64)'), (2, 'Anderes');
+                    """);
+            }
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var import = new PdqImportService(db, packages, catalog);
+            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", Repository);
+
+            var check = await import.CheckInstalledAsync(preview.Rows, pdqPath);
+            Assert.Equal((2, 1, 2), (check.Computers, check.FromInventory, check.FromPdqInventory));
+            var viewer = preview.Rows.Single(r => r.Item.Package.Name == "Viewer");
+            // PC-01 kennen beide Quellen; er zählt einmal.
+            Assert.Equal(2, viewer.InstalledOn);
+            // Neustart, Bundle: keine Installation, also nicht prüfbar.
+            Assert.All(preview.Rows.Where(r => r.Item.Package.Name != "Viewer"), r => Assert.Null(r.InstalledOn));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(pdqPath);
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Embedded_packages_are_matched_against_the_package_library_too()
     {
