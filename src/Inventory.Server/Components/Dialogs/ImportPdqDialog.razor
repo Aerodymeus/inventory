@@ -30,8 +30,8 @@
                 @if (_mayUseCredentials)
                 {
                     <MudRadioGroup T="bool" @bind-Value="_fromServer">
-                        <MudRadio T="bool" Value="false" Dense="true">@L["Upload a file"]</MudRadio>
                         <MudRadio T="bool" Value="true" Dense="true" Disabled="@(!PdqServerSource.Supported)">@L["Fetch from the PDQ server"]</MudRadio>
+                        <MudRadio T="bool" Value="false" Dense="true">@L["Upload a file"]</MudRadio>
                     </MudRadioGroup>
                     @if (!PdqServerSource.Supported)
                     {
@@ -202,6 +202,8 @@
         {
             _credentials = await Credentials.ListAsync();
             _credentialId = _credentials.FirstOrDefault(c => c.IsDefault)?.Id ?? _credentials.FirstOrDefault()?.Id;
+            // Das Holen vom Server ist der Standard, sofern es möglich ist und Zugangsdaten vorhanden sind.
+            _fromServer = PdqServerSource.Supported && _credentials.Count > 0;
         }
     }
 
