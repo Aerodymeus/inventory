@@ -32,11 +32,14 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         var name = product == PdqProduct.Deploy ? "PDQ Deploy" : "PDQ Inventory";
         var prefix = product == PdqProduct.Deploy ? "PDQDeploy-" : "PDQInventory-";
         var folder = $@"\\{host}\C$\ProgramData\Admin Arsenal\{name}\Backups";
-        var target = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        var id = Guid.NewGuid().ToString("N");
+        var target = Path.Combine(Path.GetTempPath(), $"pdq-{id}.db");
+        var work = Path.Combine(Path.GetTempPath(), $"pdq-{id}-pack");
 
         try
         {
-            return await smb.RunAsAsync(new RemoteTarget(host, credential), () =>
+            // PDQ komprimiert Sicherungen standardmäßig (.db.cab, ältere Versionen .db.gz).
+            var (copy, fileName, modified) = await smb.RunAsAsync(new RemoteTarget(host, credential), () =>
             {
                 FileInfo[] backups;
                 try
@@ -47,19 +50,66 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
                 {
                     throw new InvalidOperationException(L["{0} cannot be read: {1}", folder, e.Message]);
                 }
-                var newest = backups.Where(f => f.Name.EndsWith(".db", StringComparison.OrdinalIgnoreCase)).MaxBy(f => f.LastWriteTimeUtc);
+                var newest = backups.Where(f => f.Name.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || IsPacked(f.Name)).MaxBy(f => f.LastWriteTimeUtc);
                 if (newest is null)
-                    throw new InvalidOperationException(backups.Length > 0
-                        ? L["{0} only contains compressed backups. Switch off \"Compress backups\" in {1} or upload the file.", folder, name]
-                        : L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folder, name]);
-                newest.CopyTo(target, overwrite: true);
-                return new Fetched(target, newest.Name, newest.LastWriteTimeUtc);
+                    throw new InvalidOperationException(L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folder, name]);
+                Directory.CreateDirectory(work);
+                var local = Path.Combine(work, "backup" + Path.GetExtension(newest.Name));
+                newest.CopyTo(local, overwrite: true);
+                return (local, newest.Name, newest.LastWriteTimeUtc);
             }, ct);
+
+            if (IsPacked(fileName))
+            {
+                await UnpackAsync(copy, target, ct);
+                fileName = fileName[..fileName.LastIndexOf('.')];
+            }
+            else
+            {
+                File.Move(copy, target, overwrite: true);
+            }
+            return new Fetched(target, fileName, modified);
         }
         catch
         {
             PdqDatabaseReader.DeleteCopy(target);
             throw;
         }
+        finally
+        {
+            if (Directory.Exists(work))
+                Directory.Delete(work, recursive: true);
+        }
+    }
+
+    private static bool IsPacked(string name) =>
+        name.EndsWith(".db.cab", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".db.gz", StringComparison.OrdinalIgnoreCase);
+
+    private async Task UnpackAsync(string packed, string target, CancellationToken ct)
+    {
+        if (packed.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+        {
+            await using var input = new System.IO.Compression.GZipStream(File.OpenRead(packed), System.IO.Compression.CompressionMode.Decompress);
+            await using var output = File.Create(target);
+            await input.CopyToAsync(output, ct);
+            return;
+        }
+        // CAB entpackt Windows selbst (expand.exe); der Inhalt ist die eine .db-Datei.
+        var folder = Path.Combine(Path.GetDirectoryName(packed)!, "unpacked");
+        Directory.CreateDirectory(folder);
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "expand.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var argument in new[] { packed, "-F:*", folder })
+            start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException(L["The backup could not be unpacked."]);
+        var output2 = process.StandardOutput.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        // expand.exe benennt die Datei nach dem Archiv (backup.cab), nicht nach ihrem Namen darin; es ist die einzige.
+        var database = Directory.GetFiles(folder).MaxBy(f => new FileInfo(f).Length);
+        if (process.ExitCode != 0 || database is null)
+            throw new InvalidOperationException(L["The backup could not be unpacked: {0}", (await output2).Trim()]);
+        File.Move(database, target, overwrite: true);
     }
 }

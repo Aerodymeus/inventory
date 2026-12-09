@@ -121,11 +121,19 @@
                                 <MudText Typo="Typo.caption">@_inventoryFile?.Name</MudText>
                             }
                             <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_checking" OnClick="CheckInstalledAsync">@L["Check"]</MudButton>
-                            @if (_check is not null)
-                            {
-                                <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="SelectInstalledOnly">@L["Select only installed packages"]</MudButton>
-                            }
                         </MudStack>
+                        @if (_check is not null)
+                        {
+                            <MudText Typo="Typo.body2">@L["Import these packages:"]</MudText>
+                            <MudStack Row="true" Spacing="3" Wrap="Wrap.Wrap" Class="mt-n2">
+                                <MudCheckBox T="bool" Value="_takeInstalled" ValueChanged="@(v => SetCategory(Installed, v, c => _takeInstalled = c))" Dense="true"
+                                             Label="@L["found on computers ({0})", _preview.Rows.Count(Installed)]" />
+                                <MudCheckBox T="bool" Value="_takeMissing" ValueChanged="@(v => SetCategory(NotInstalled, v, c => _takeMissing = c))" Dense="true"
+                                             Label="@L["not installed ({0})", _preview.Rows.Count(NotInstalled)]" />
+                                <MudCheckBox T="bool" Value="_takeUncheckable" ValueChanged="@(v => SetCategory(Uncheckable, v, c => _takeUncheckable = c))" Dense="true"
+                                             Label="@L["cannot be checked ({0})", _preview.Rows.Count(Uncheckable)]" />
+                            </MudStack>
+                        }
                         @if (_checking)
                         {
                             <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
@@ -282,6 +290,7 @@
                     await stream.CopyToAsync(copy);
             }
             _check = await Import.CheckInstalledAsync(_preview!.Rows, path);
+            _takeInstalled = _takeMissing = _takeUncheckable = _preview.Rows.All(r => r.Selected);
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or Inventory.Core.Abstractions.RemoteException
                                       or Microsoft.Data.Sqlite.SqliteException)
@@ -296,11 +305,18 @@
         }
     }
 
-    /// <summary>Wählt Pakete ab, deren Programm auf keinem Rechner installiert ist; was ein ausgewähltes Paket einbettet, bleibt.</summary>
-    private void SelectInstalledOnly()
+    private bool _takeInstalled = true, _takeMissing = true, _takeUncheckable = true;
+
+    private static bool Installed(PdqImportRow r) => r.InstalledOn > 0;
+    private static bool NotInstalled(PdqImportRow r) => r.InstalledOn == 0;
+    private static bool Uncheckable(PdqImportRow r) => r.InstalledOn is null;
+
+    /// <summary>Wählt alle Pakete einer Gruppe an oder ab; was ein ausgewähltes Paket einbettet, bleibt ausgewählt.</summary>
+    private void SetCategory(Func<PdqImportRow, bool> category, bool take, Action<bool> remember)
     {
-        foreach (var row in _preview!.Rows.Where(r => r.InstalledOn == 0))
-            row.Selected = false;
+        remember(take);
+        foreach (var row in _preview!.Rows.Where(category))
+            row.Selected = take;
         var byItem = _preview.Rows.ToDictionary(r => r.Item);
         var pending = new Stack<PdqImportRow>(_preview.Rows.Where(r => r.Selected));
         while (pending.TryPop(out var row))
