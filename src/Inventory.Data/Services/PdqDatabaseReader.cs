@@ -80,6 +80,14 @@ public static class PdqDatabaseReader
         return new Result(packages, repository, warning);
     }
 
+    /// <summary>Löscht eine temporäre Kopie samt der Nebendateien, die SQLite beim Lesen einer WAL-Datenbank anlegt.</summary>
+    public static void DeleteCopy(string path)
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+            File.Delete(file);
+    }
+
     private static string Sanitize(string name) =>
         name.All(char.IsLetterOrDigit) ? name : throw new InvalidDataException($"Unexpected type name \"{name}\".");
 

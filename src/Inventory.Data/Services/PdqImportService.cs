@@ -27,7 +27,16 @@ public sealed class PdqImportRow
     /// <summary>Passender Eintrag der eigenen Paketbibliothek; wird statt des PDQ-Pakets verwendet, solange <see cref="UseCatalog"/> gilt.</summary>
     public CatalogEntry? CatalogMatch { get; set; }
     public bool UseCatalog { get; set; }
+    /// <summary>Auf so vielen Rechnern ist das Programm installiert; null = nicht geprüft oder nicht prüfbar (siehe <see cref="Checkable"/>).</summary>
+    public int? InstalledOn { get; set; }
+    /// <summary>Das Paket installiert ein Programm, an dem sich die Verbreitung prüfen lässt.</summary>
+    public bool Checkable => Item.Installs && !PdqSoftware.IsRemover(Item.Package.Name) && PdqSoftware.Words(Item.Package.Name).Count > 0;
+    /// <summary>Gefundene Programmnamen mit Anzahl Rechner, die häufigsten zuerst.</summary>
+    public List<(string Program, int Computers)> InstalledPrograms { get; set; } = [];
 }
+
+/// <summary>Ergebnis der Prüfung: so viele Rechner hatten Softwaredaten, aus diesen Quellen.</summary>
+public sealed record PdqInstalledCheck(int Computers, int FromInventory, int FromPdqInventory, DateTime? PdqInventoryScanUtc, string? Warning);
 
 public sealed record PdqPreview(List<PdqImportRow> Rows, string? Repository, string? Warning);
 
@@ -59,7 +68,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             }
             finally
             {
-                File.Delete(path);
+                PdqDatabaseReader.DeleteCopy(path);
             }
         }
         else
@@ -89,6 +98,64 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         var embedded = items.SelectMany(i => i.Nested).Select(n => n.Target).OfType<PdqImportItem>().ToHashSet();
         await SuggestCatalogAsync(rows.Where(r => r.Item.Library || embedded.Contains(r.Item)).ToList(), ct);
         return new PdqPreview(rows, repository, warning);
+    }
+
+    /// <summary>
+    /// Zählt je Paket, auf wie vielen Rechnern sein Programm installiert ist: aus den Scans von Inventory und, falls
+    /// angegeben, aus einer Kopie der PDQ-Inventory-Datenbank. Ein Rechner, den beide kennen, zählt einmal.
+    /// </summary>
+    public async Task<PdqInstalledCheck> CheckInstalledAsync(IReadOnlyList<PdqImportRow> rows, string? pdqInventoryPath, CancellationToken ct = default)
+    {
+        var software = new Dictionary<string, HashSet<string>>();
+        void Add(string computer, string program)
+        {
+            var key = PdqSoftware.ComputerKey(computer);
+            if (!software.TryGetValue(key, out var set))
+                software[key] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            set.Add(program);
+        }
+
+        int fromInventory;
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var installed = await db.Software.AsNoTracking().Join(db.Computers, s => s.ComputerId, c => c.Id, (s, c) => new { Computer = c.Name, s.Name }).ToListAsync(ct);
+            foreach (var entry in installed)
+                Add(entry.Computer, entry.Name);
+            fromInventory = installed.Select(e => e.Computer).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        }
+        int fromPdq = 0;
+        PdqInventoryReader.Result? pdq = null;
+        if (pdqInventoryPath is not null)
+        {
+            pdq = PdqInventoryReader.Read(pdqInventoryPath, L);
+            fromPdq = pdq.Software.Count;
+            foreach (var (computer, programs) in pdq.Software)
+                foreach (var program in programs)
+                    Add(computer, program);
+        }
+
+        // Wörter je Programmname einmal bilden: es gibt viele Rechner, aber wenige verschiedene Programme.
+        var byProgram = new Dictionary<string, (HashSet<string> Words, HashSet<string> Computers)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (computer, programs) in software)
+            foreach (var program in programs)
+            {
+                if (!byProgram.TryGetValue(program, out var entry))
+                    byProgram[program] = entry = (PdqSoftware.Words(program), []);
+                entry.Computers.Add(computer);
+            }
+
+        foreach (var row in rows)
+        {
+            row.InstalledPrograms = [];
+            row.InstalledOn = null;
+            if (!row.Checkable)
+                continue;
+            var words = PdqSoftware.Words(row.Item.Package.Name);
+            var hits = byProgram.Where(p => PdqSoftware.Matches(words, p.Value.Words)).ToList();
+            row.InstalledOn = hits.SelectMany(h => h.Value.Computers).Distinct().Count();
+            row.InstalledPrograms = [.. hits.Select(h => (h.Key, h.Value.Computers.Count)).OrderByDescending(h => h.Item2).Take(10)];
+        }
+        return new PdqInstalledCheck(software.Count, fromInventory, fromPdq, pdq?.LastScanUtc, pdq?.Warning);
     }
 
     /// <summary>"Name (2)", "Name (3)" … bis der Name frei ist.</summary>

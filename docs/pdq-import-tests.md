@@ -21,12 +21,16 @@ Die Testdatenbank ohne Pakete liegt als Sicherung unter `~/.local/share/Inventor
 - [ ] Paketseite: Feld „Ordner“ speichern (Ebenen mit `\`, `/` wird umgewandelt).
 - [ ] Ersetzen und „Vorigen Stand wiederherstellen“: alter Stand samt Freigabe zurück; nach erneuter Freigabe verschwindet die Möglichkeit.
 - [ ] Die 2 Pakete, die sich zwischen XML-Export und Datenbank unterscheiden (älterer Export?).
+- [x] „Welche Pakete sind noch installiert?“ mit dem XML-Export und PDQ Inventory (hochgeladen, verkleinert): 675 Rechner, 91 Pakete installiert, 133 nicht installiert, 163 nicht prüfbar; „Nur installierte Pakete auswählen“ lässt 264 von 387 ausgewählt (eingebettete Pakete bleiben). Geprüft 2026-12-09.
+  - Unscharf, im Tooltip sichtbar: „Winget“ ← „Winget-AutoUpdate“, „Microsoft .NET Framework 4.8“ ← „.NET Framework 4.5.1 SDK“, SAP-GUI-Pakete zählen alle SAP-GUI-Versionen.
+  - Offen: mit Scans von Inventory statt PDQ Inventory (die WSL-Testdatenbank hat keine echten Scans).
 - [ ] Stichproben der 101 Betriebssystem-Bedingungen ohne Trennung Client/Server: passt der Versionsbereich?
 
 ## Nur mit einem Server unter Windows
 
 Der Entwicklungsserver unter WSL/Linux erreicht `\\SRV-PDQ\…` und `\\srv-nas\…` nicht; dort meldet der Import beim Kopieren nur Fehler.
 
+- [ ] „Vom PDQ-Server holen“ mit hinterlegten Zugangsdaten: neueste Sicherung aus `C$\ProgramData\Admin Arsenal\PDQ Deploy\Backups` wird gelesen; danach „PDQ Inventory vom selben Server einbeziehen“ beim Prüfen. Nur für Administratoren sichtbar. Prüfen: Fehlermeldung bei falschen Zugangsdaten, bei fehlender oder komprimierter Sicherung; keine Reste im Temp-Ordner des Servers.
 - [ ] Option „Installer in das Paket-Repository kopieren“ (XML mit `$(Repository)` und Datenbank-Kopie):
   - Das Serverkonto braucht Leserechte auf der Freigabe (`\\SRV-PDQ\C$` erlaubt Dienstkonten meist nicht).
   - Kopiert werden Installer mit .msi/.msp/.msu/.exe/.bat/.cmd/.ps1, ihre Zusatzdateien und File-Copy-Quellen; bei „Gesamtes Verzeichnis einschließen“ (29 Schritte) der ganze Ordner – Platzbedarf und Dauer beobachten.

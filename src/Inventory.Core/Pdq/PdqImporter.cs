@@ -16,6 +16,8 @@ public sealed class PdqImportItem
     public required string Path { get; init; }
     /// <summary>Ordner ohne Wurzel und Paketname, z. B. Ordner\Unterordner; leer = oberste Ebene.</summary>
     public required string Folder { get; init; }
+    /// <summary>Installiert etwas (Install-Schritt, keine Deinstallation): nur dann lässt sich an der installierten Software prüfen, ob es noch gebraucht wird.</summary>
+    public bool Installs { get; set; }
     /// <summary>Stammt aus der PDQ-Paketbibliothek.</summary>
     public bool Library { get; init; }
     public required Package Package { get; init; }
@@ -126,6 +128,8 @@ public static class PdqImporter
             }
             step.Conditions = Conditions(packageConditions, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
 
+            if (type == "Install" && V(s, "MsiOperation") != "Uninstall")
+                item.Installs = true;
             if (type == "NestedPackage")
                 item.Nested.Add(new PdqNestedReference
                 {

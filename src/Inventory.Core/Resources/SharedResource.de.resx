@@ -10528,4 +10528,67 @@
   <data name="{0}: {1} could not be copied: {2}" xml:space="preserve">
     <value>{0}: {1} ließ sich nicht kopieren: {2}</value>
   </data>
+  <data name="{0} cannot be read: {1}" xml:space="preserve">
+    <value>{0} lässt sich nicht lesen: {1}</value>
+  </data>
+  <data name="{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file." xml:space="preserve">
+    <value>{0} enthält keine Sicherung von {1}. Lege in {1} eine an (Einstellungen › Datenbank) oder lade die Datei hoch.</value>
+  </data>
+  <data name="{0} only contains compressed backups. Switch off &quot;Compress backups&quot; in {1} or upload the file." xml:space="preserve">
+    <value>{0} enthält nur komprimierte Sicherungen. Schalte in {1} „Sicherungen komprimieren“ ab oder lade die Datei hoch.</value>
+  </data>
+  <data name="cannot be checked" xml:space="preserve">
+    <value>nicht prüfbar</value>
+  </data>
+  <data name="Check" xml:space="preserve">
+    <value>Prüfen</value>
+  </data>
+  <data name="Compares the program of each package with the installed software of the computers, from the scans of Inventory and optionally from PDQ Inventory. Packages that only run scripts or uninstall something cannot be checked this way." xml:space="preserve">
+    <value>Vergleicht das Programm jedes Pakets mit der installierten Software der Rechner, aus den Scans von Inventory und optional aus PDQ Inventory. Pakete, die nur Skripte ausführen oder etwas deinstallieren, lassen sich so nicht prüfen.</value>
+  </data>
+  <data name="Enter only the name of the PDQ server." xml:space="preserve">
+    <value>Nur den Namen des PDQ-Servers angeben.</value>
+  </data>
+  <data name="Fetch from the PDQ server" xml:space="preserve">
+    <value>Vom PDQ-Server holen</value>
+  </data>
+  <data name="Fetching from the PDQ server needs an Inventory server running on Windows. Upload the file instead." xml:space="preserve">
+    <value>Das Holen vom PDQ-Server braucht einen Inventory-Server unter Windows. Lade die Datei stattdessen hoch.</value>
+  </data>
+  <data name="Include PDQ Inventory from the same server" xml:space="preserve">
+    <value>PDQ Inventory vom selben Server einbeziehen</value>
+  </data>
+  <data name="Inventory reads the newest backup in C$\ProgramData\Admin Arsenal\PDQ Deploy\Backups with these credentials; the account needs read access to C$ of the PDQ server. Stored PDQ credentials in the file are not read." xml:space="preserve">
+    <value>Inventory liest mit diesen Zugangsdaten die neueste Sicherung in C$\ProgramData\Admin Arsenal\PDQ Deploy\Backups; das Konto braucht Leserechte auf C$ des PDQ-Servers. In der Datei gespeicherte PDQ-Zugangsdaten werden nicht gelesen.</value>
+  </data>
+  <data name="Last PDQ Inventory scan: {0}." xml:space="preserve">
+    <value>Letzter Scan in PDQ Inventory: {0}.</value>
+  </data>
+  <data name="Not a PDQ Inventory database." xml:space="preserve">
+    <value>Keine Datenbank von PDQ Inventory.</value>
+  </data>
+  <data name="on {0} computers" xml:space="preserve">
+    <value>auf {0} Rechnern</value>
+  </data>
+  <data name="PDQ Inventory database (optional)" xml:space="preserve">
+    <value>PDQ-Inventory-Datenbank (optional)</value>
+  </data>
+  <data name="PDQ Inventory database version {0}; tested is {1}. Please check the preview closely." xml:space="preserve">
+    <value>PDQ-Inventory-Datenbank Version {0}; geprüft ist {1}. Bitte die Vorschau genau ansehen.</value>
+  </data>
+  <data name="PDQ server" xml:space="preserve">
+    <value>PDQ-Server</value>
+  </data>
+  <data name="Select only installed packages" xml:space="preserve">
+    <value>Nur installierte Pakete auswählen</value>
+  </data>
+  <data name="Software of {0} computers (Inventory: {1}, PDQ Inventory: {2}). Installed: {3} packages, not installed: {4}, cannot be checked: {5}." xml:space="preserve">
+    <value>Software von {0} Rechnern (Inventory: {1}, PDQ Inventory: {2}). Installiert: {3} Pakete, nicht installiert: {4}, nicht prüfbar: {5}.</value>
+  </data>
+  <data name="Upload a file" xml:space="preserve">
+    <value>Datei hochladen</value>
+  </data>
+  <data name="Which packages are still installed?" xml:space="preserve">
+    <value>Welche Pakete sind noch installiert?</value>
+  </data>
 </root>
