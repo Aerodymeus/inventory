@@ -10534,9 +10534,6 @@
   <data name="{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file." xml:space="preserve">
     <value>{0} enthält keine Sicherung von {1}. Lege in {1} eine an (Einstellungen › Datenbank) oder lade die Datei hoch.</value>
   </data>
-  <data name="{0} only contains compressed backups. Switch off &quot;Compress backups&quot; in {1} or upload the file." xml:space="preserve">
-    <value>{0} enthält nur komprimierte Sicherungen. Schalte in {1} „Sicherungen komprimieren“ ab oder lade die Datei hoch.</value>
-  </data>
   <data name="cannot be checked" xml:space="preserve">
     <value>nicht prüfbar</value>
   </data>
@@ -10579,9 +10576,6 @@
   <data name="PDQ server" xml:space="preserve">
     <value>PDQ-Server</value>
   </data>
-  <data name="Select only installed packages" xml:space="preserve">
-    <value>Nur installierte Pakete auswählen</value>
-  </data>
   <data name="Software of {0} computers (Inventory: {1}, PDQ Inventory: {2}). Installed: {3} packages, not installed: {4}, cannot be checked: {5}." xml:space="preserve">
     <value>Software von {0} Rechnern (Inventory: {1}, PDQ Inventory: {2}). Installiert: {3} Pakete, nicht installiert: {4}, nicht prüfbar: {5}.</value>
   </data>
@@ -10590,5 +10584,23 @@
   </data>
   <data name="Which packages are still installed?" xml:space="preserve">
     <value>Welche Pakete sind noch installiert?</value>
+  </data>
+  <data name="The backup could not be unpacked." xml:space="preserve">
+    <value>Die Sicherung ließ sich nicht entpacken.</value>
+  </data>
+  <data name="The backup could not be unpacked: {0}" xml:space="preserve">
+    <value>Die Sicherung ließ sich nicht entpacken: {0}</value>
+  </data>
+  <data name="Import these packages:" xml:space="preserve">
+    <value>Diese Pakete importieren:</value>
+  </data>
+  <data name="found on computers ({0})" xml:space="preserve">
+    <value>auf Rechnern gefunden ({0})</value>
+  </data>
+  <data name="not installed ({0})" xml:space="preserve">
+    <value>nicht installiert ({0})</value>
+  </data>
+  <data name="cannot be checked ({0})" xml:space="preserve">
+    <value>nicht prüfbar ({0})</value>
   </data>
 </root>
