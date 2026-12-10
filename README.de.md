@@ -378,6 +378,8 @@ hält ein Zeitplan „Chrome auf *Chrome veraltet*“ jeden Rechner aktuell.
 
 ### Import aus PDQ Deploy
 
+![PDQ-Import: Vorschau mit Installationsprüfung](docs/screenshots/de/pdq-import.png)
+
 Vorhandene Pakete aus PDQ Deploy werden samt Schritten, Bedingungen und Ordnern übernommen, statt sie von Hand
 nachzubauen. Quelle ist die neueste Sicherung direkt vom PDQ-Server, ein XML-Export oder eine Kopie der Datenbank. Die
 Vorschau zeigt, welche Pakete auf den Rechnern noch installiert sind, und schlägt passende Pakete aus der
@@ -1048,6 +1050,8 @@ Namenskonflikte lösen, *Importieren*. Die Vorschau zeigt die Pakete als Baum na
 und Warnungen zu allem, was sich nicht genau übernehmen lässt. Der PDQ-Ordner landet im Feld *Ordner* des Pakets; die
 Paketliste lässt sich als Baum danach anzeigen.
 
+![Pakete in der Baumansicht nach PDQ-Ordnern](docs/screenshots/de/packages-tree.png)
+
 Quellen:
 
 - **Vom PDQ-Server holen** (Standard, nur Administratoren, nur mit einem Inventory-Server unter Windows): PDQ-Server
@@ -1064,6 +1068,8 @@ In PDQ gespeicherte Zugangsdaten werden aus keiner Quelle gelesen. Die geholte o
 Lesen gelöscht.
 
 Vor dem Import:
+
+![PDQ-Import: Vorschläge aus der Paketbibliothek und ein Namenskonflikt](docs/screenshots/de/pdq-import-library.png)
 
 - **Welche Pakete sind noch installiert?** vergleicht das Programm jedes Pakets mit der installierten Software aus den
   Scans von Inventory und optional aus PDQ Inventory (*PDQ Inventory vom selben Server einbeziehen* oder die
