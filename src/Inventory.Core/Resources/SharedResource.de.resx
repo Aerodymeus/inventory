@@ -10601,4 +10601,22 @@
   <data name="cannot be checked ({0})" xml:space="preserve">
     <value>nicht prüfbar ({0})</value>
   </data>
+  <data name="Enter the backup folder as a local path on the PDQ server, for example D:\PDQ\Backups." xml:space="preserve">
+    <value>Gib den Sicherungsordner als lokalen Pfad auf dem PDQ-Server an, zum Beispiel D:\PDQ\Backups.</value>
+  </data>
+  <data name="Backup folder (optional)" xml:space="preserve">
+    <value>Sicherungsordner (optional)</value>
+  </data>
+  <data name="Only if the backup folder was changed in PDQ (Preferences › Database): the path as shown there. The standard folder is searched as well." xml:space="preserve">
+    <value>Nur nötig, wenn der Sicherungsordner in PDQ geändert wurde (Einstellungen › Datenbank): der Pfad, wie er dort steht. Der Standardordner wird zusätzlich durchsucht.</value>
+  </data>
+  <data name="The backup of PDQ Deploy is from {0}; packages changed since then are missing. Create a current backup in PDQ Deploy (Preferences › Database) or upload the file." xml:space="preserve">
+    <value>Die Sicherung von PDQ Deploy ist vom {0}; seitdem geänderte Pakete fehlen. Lege in PDQ Deploy eine aktuelle Sicherung an (Einstellungen › Datenbank) oder lade die Datei hoch.</value>
+  </data>
+  <data name="Backup of PDQ Deploy from {0}." xml:space="preserve">
+    <value>Sicherung von PDQ Deploy vom {0}.</value>
+  </data>
+  <data name="Installers are copied from {0}. The server reads this path with its own account." xml:space="preserve">
+    <value>Installer werden aus {0} kopiert. Der Server liest diesen Pfad mit seinem eigenen Konto.</value>
+  </data>
 </root>

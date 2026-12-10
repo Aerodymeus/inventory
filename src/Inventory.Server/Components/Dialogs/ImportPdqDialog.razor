@@ -49,6 +49,8 @@
                             }
                         </MudSelect>
                     </MudStack>
+                    <MudTextField @bind-Value="_backupFolder" Label="@L["Backup folder (optional)"]" Placeholder="D:\PDQ\Backups" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  HelperText="@L["Only if the backup folder was changed in PDQ (Preferences › Database): the path as shown there. The standard folder is searched as well."]" />
                     <MudText Typo="Typo.caption" Class="mt-n2">@L["Inventory reads the newest backup in C$\\ProgramData\\Admin Arsenal\\PDQ Deploy\\Backups with these credentials; the account needs read access to C$ of the PDQ server. Stored PDQ credentials in the file are not read."]</MudText>
                 }
                 else
@@ -91,6 +93,22 @@
         else
         {
             <MudStack Spacing="2">
+                @if (_backupUtc is { } backup)
+                {
+                    @if (DateTime.UtcNow - backup > PdqServerSource.StaleAfter)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">@L["The backup of PDQ Deploy is from {0}; packages changed since then are missing. Create a current backup in PDQ Deploy (Preferences › Database) or upload the file.", Display.LocalTime(backup)]</MudAlert>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.caption">@L["Backup of PDQ Deploy from {0}.", Display.LocalTime(backup)]</MudText>
+                    }
+                }
+                @* Bei einer Datenbank gibt die Datei das Repository vor; wer kopieren lässt, soll sehen, woher der Server liest. *@
+                @if (_copyFiles && _preview.Repository is { Length: > 0 } repository)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">@L["Installers are copied from {0}. The server reads this path with its own account.", repository]</MudAlert>
+                }
                 @if (_preview.Warning is not null)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">@_preview.Warning</MudAlert>
@@ -188,6 +206,8 @@
     private bool _mayUseCredentials;
     private bool _fromServer;
     private string? _host;
+    private string? _backupFolder;
+    private DateTime? _backupUtc;
     private int? _credentialId;
     private List<Inventory.Core.Model.Credential> _credentials = [];
     private bool _pdqInventoryFromServer = true;
@@ -240,7 +260,8 @@
             {
                 if (!await Access.DemandAdminAsync())
                     return;
-                var fetched = await Server.FetchAsync(_host!, _credentialId!.Value, PdqProduct.Deploy);
+                var fetched = await Server.FetchAsync(_host!, _credentialId!.Value, PdqProduct.Deploy, _backupFolder);
+                _backupUtc = fetched.ModifiedUtc;
                 try
                 {
                     await using var stream = File.OpenRead(fetched.Path);
@@ -253,6 +274,7 @@
             }
             else
             {
+                _backupUtc = null;
                 await using var stream = _file!.OpenReadStream(MaxFileBytes);
                 _preview = await Import.ReadAsync(stream, _file.Name, _repository, _copyFiles);
             }
@@ -281,7 +303,7 @@
             {
                 if (!await Access.DemandAdminAsync())
                     return;
-                path = (await Server.FetchAsync(_host!, _credentialId!.Value, PdqProduct.Inventory)).Path;
+                path = (await Server.FetchAsync(_host!, _credentialId!.Value, PdqProduct.Inventory, _backupFolder)).Path;
             }
             else if (!_fromServer && _inventoryFile is not null)
             {
