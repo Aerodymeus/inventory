@@ -12059,4 +12059,7 @@
   <data name="Installers are copied from {0}. The server reads this path with its own account." xml:space="preserve">
     <value>Installer werden aus {0} kopiert. Der Server liest diesen Pfad mit seinem eigenen Konto.</value>
   </data>
+  <data name="1 step" xml:space="preserve">
+    <value>1 Schritt</value>
+  </data>
 </root>

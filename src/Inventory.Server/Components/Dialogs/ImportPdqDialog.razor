@@ -138,7 +138,7 @@
                                 <InputFile id="pdq-inventory-file" OnChange="@(e => _inventoryFile = e.File)" accept=".db" hidden />
                                 <MudText Typo="Typo.caption">@_inventoryFile?.Name</MudText>
                             }
-                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_checking" OnClick="CheckInstalledAsync">@L["Check"]</MudButton>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_checking" OnClick="CheckInstalledAsync">@L["Check now"]</MudButton>
                         </MudStack>
                         @if (_check is not null)
                         {
@@ -415,7 +415,7 @@
                         {
                             <MudText Typo="Typo.body2">@row.Item.Package.Name</MudText>
                         }
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L["{0} steps", row.Item.Package.Steps.Count]</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@(row.Item.Package.Steps.Count == 1 ? L["1 step"] : L["{0} steps", row.Item.Package.Steps.Count])</MudText>
                         @if (row.HasConflict && !row.UseCatalog)
                         {
                             <MudSelect T="PdqConflict" @bind-Value="row.Action" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Style="max-width: 170px">
