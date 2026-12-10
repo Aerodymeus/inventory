@@ -10493,6 +10493,9 @@
   <data name="{0} of {1} packages selected, {2} with a name conflict." xml:space="preserve">
     <value>{0} von {1} Paketen ausgewählt, {2} mit Namenskonflikt.</value>
   </data>
+  <data name="1 step" xml:space="preserve">
+    <value>1 Schritt</value>
+  </data>
   <data name="{0} steps" xml:space="preserve">
     <value>{0} Schritte</value>
   </data>
