@@ -19,8 +19,29 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
 
     public static bool Supported => OperatingSystem.IsWindows();
 
+    /// <summary>Ab diesem Alter warnt der Import: PDQ sichert nur nach Zeitplan, Änderungen danach fehlen.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// Die zu durchsuchenden Ordner als UNC-Pfade: der angegebene Ordner (lokaler Pfad auf dem PDQ-Server, wie PDQ ihn
+    /// unter Preferences › Database zeigt), danach der Standardordner. Null, wenn der Ordner kein lokaler Pfad ist.
+    /// </summary>
+    public static string[]? BackupFolders(string host, PdqProduct product, string? folder)
+    {
+        var standard = $@"\\{host}\C$\ProgramData\Admin Arsenal\{(product == PdqProduct.Deploy ? "PDQ Deploy" : "PDQ Inventory")}\Backups";
+        folder = folder?.Trim().TrimEnd('\\');
+        if (string.IsNullOrEmpty(folder))
+            return [standard];
+        // Nur Laufwerk:\Pfad, damit niemand über die Eingabe einen anderen Rechner oder ".." erreicht.
+        if (folder.Length < 2 || !char.IsAsciiLetter(folder[0]) || folder[1] != ':' || (folder.Length > 2 && folder[2] != '\\')
+            || folder.IndexOfAny(['/', '*', '?', '"', '<', '>', '|'], 2) >= 0 || folder.IndexOf(':', 2) >= 0 || folder.Split('\\').Contains(".."))
+            return null;
+        var unc = $@"\\{host}\{folder[0]}${folder[2..]}";
+        return unc.Equals(standard, StringComparison.OrdinalIgnoreCase) ? [standard] : [unc, standard];
+    }
+
     /// <summary>Kopiert die neueste Sicherung in eine temporäre Datei; der Aufrufer löscht sie.</summary>
-    public async Task<Fetched> FetchAsync(string host, int credentialId, PdqProduct product, CancellationToken ct = default)
+    public async Task<Fetched> FetchAsync(string host, int credentialId, PdqProduct product, string? folder = null, CancellationToken ct = default)
     {
         if (!Supported || services.GetService<SmbServiceTransport>() is not { } smb)
             throw new InvalidOperationException(L["Fetching from the PDQ server needs an Inventory server running on Windows. Upload the file instead."]);
@@ -29,9 +50,9 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         if (host.Length == 0 || host.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|', ' ']) >= 0)
             throw new InvalidOperationException(L["Enter only the name of the PDQ server."]);
         var credential = await credentials.GetAsync(credentialId, ct) ?? throw new InvalidOperationException(L["The chosen credentials no longer exist."]);
+        var folders = BackupFolders(host, product, folder) ?? throw new InvalidOperationException(L["Enter the backup folder as a local path on the PDQ server, for example D:\\PDQ\\Backups."]);
         var name = product == PdqProduct.Deploy ? "PDQ Deploy" : "PDQ Inventory";
         var prefix = product == PdqProduct.Deploy ? "PDQDeploy-" : "PDQInventory-";
-        var folder = $@"\\{host}\C$\ProgramData\Admin Arsenal\{name}\Backups";
         var id = Guid.NewGuid().ToString("N");
         var target = Path.Combine(Path.GetTempPath(), $"pdq-{id}.db");
         var work = Path.Combine(Path.GetTempPath(), $"pdq-{id}-pack");
@@ -41,18 +62,25 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
             // PDQ komprimiert Sicherungen standardmäßig (.db.cab, ältere Versionen .db.gz).
             var (copy, fileName, modified) = await smb.RunAsAsync(new RemoteTarget(host, credential), () =>
             {
-                FileInfo[] backups;
-                try
+                var backups = new List<FileInfo>();
+                for (var i = 0; i < folders.Length; i++)
                 {
-                    backups = new DirectoryInfo(folder).GetFiles(prefix + "*");
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    throw new InvalidOperationException(L["{0} cannot be read: {1}", folder, e.Message]);
+                    try
+                    {
+                        backups.AddRange(new DirectoryInfo(folders[i]).GetFiles(prefix + "*"));
+                    }
+                    // Neben einem angegebenen Ordner ist der Standardordner nur Rückfall: fehlt er, ist das normal.
+                    catch (Exception e) when (i == 0 && e is IOException or UnauthorizedAccessException)
+                    {
+                        throw new InvalidOperationException(L["{0} cannot be read: {1}", folders[i], e.Message]);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                    }
                 }
                 var newest = backups.Where(f => f.Name.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || IsPacked(f.Name)).MaxBy(f => f.LastWriteTimeUtc);
                 if (newest is null)
-                    throw new InvalidOperationException(L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folder, name]);
+                    throw new InvalidOperationException(L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folders[0], name]);
                 Directory.CreateDirectory(work);
                 var local = Path.Combine(work, "backup" + Path.GetExtension(newest.Name));
                 newest.CopyTo(local, overwrite: true);

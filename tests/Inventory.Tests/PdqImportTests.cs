@@ -529,4 +529,15 @@ public class PdqImportTests
             command.Parameters.AddWithValue($"@p{i}", values[i] ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
+
+    [Fact]
+    public void Backup_folder_is_a_local_path_on_the_pdq_server_with_the_standard_folder_as_fallback()
+    {
+        const string standard = @"\\pdq\C$\ProgramData\Admin Arsenal\PDQ Inventory\Backups";
+        Assert.Equal([standard], Inventory.Server.Services.PdqServerSource.BackupFolders("pdq", Inventory.Server.Services.PdqProduct.Inventory, " "));
+        Assert.Equal([@"\\pdq\D$\PDQ\Backups", standard], Inventory.Server.Services.PdqServerSource.BackupFolders("pdq", Inventory.Server.Services.PdqProduct.Inventory, @"D:\PDQ\Backups\"));
+        Assert.Equal([standard], Inventory.Server.Services.PdqServerSource.BackupFolders("pdq", Inventory.Server.Services.PdqProduct.Inventory, @"c:\programdata\admin arsenal\pdq inventory\backups"));
+        foreach (var bad in new[] { @"\\other\share", "D:Backups", @"D:\..\x", "D:/x", @"D:\a:b", @"\D:\x" })
+            Assert.Null(Inventory.Server.Services.PdqServerSource.BackupFolders("pdq", Inventory.Server.Services.PdqProduct.Deploy, bad));
+    }
 }
