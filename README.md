@@ -473,6 +473,8 @@ so a schedule "Chrome to *Chrome outdated*" keeps every computer current.
 
 ### Importing from PDQ Deploy
 
+![PDQ import: preview with installed check](docs/screenshots/en/pdq-import.png)
+
 Existing PDQ Deploy packages are taken over with their steps, conditions and folders instead of being rebuilt by hand.
 The source is the newest backup straight from the PDQ server, an XML export or a copy of the database. The preview
 shows which packages are still installed on the computers and suggests matching packages from the package library.
@@ -1112,6 +1114,8 @@ conflicts, *Import*. The preview shows the packages as a tree by PDQ folder, wit
 everything that cannot be taken over exactly. The PDQ folder goes into the package's *Folder* field; the package list
 can be shown as a tree by it.
 
+![Packages in the tree view by PDQ folder](docs/screenshots/en/packages-tree.png)
+
 Sources:
 
 - **Fetch from the PDQ server** (default, administrators only, needs an Inventory server running on Windows): enter the
@@ -1127,6 +1131,8 @@ Sources:
 Credentials stored in PDQ are not read from any source. The fetched or uploaded file is deleted after reading.
 
 Before importing:
+
+![PDQ import: package library suggestions and a name conflict](docs/screenshots/en/pdq-import-library.png)
 
 - **Which packages are still installed?** compares the program of each package with the installed software from the
   scans of Inventory and optionally from PDQ Inventory (*Include PDQ Inventory from the same server* or upload the
