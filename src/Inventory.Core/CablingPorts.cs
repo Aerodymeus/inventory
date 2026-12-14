@@ -360,3 +360,57 @@ public static class CablingPaths
         return hints;
     }
 }
+
+/// <summary>Eine Gruppe nebeneinanderliegender Ports der Front: ab <paramref name="Start"/>, in zwei Reihen die ungeraden oben.</summary>
+public sealed record CablingFrontSection(int Start, int Count, bool TwoRows, bool Apart = false);
+
+/// <summary>Wie die Ports eines Blocks an der Front eines Switches liegen.</summary>
+public static class CablingFront
+{
+    /// <summary>
+    /// Ob die Portnummern eines Blocks lückenlos durchlaufen und ungerade beginnen (1, 2, 3 …): Nur dann liegen die ungeraden
+    /// oben und die geraden darunter. Bei einer Lücke (1–8, 10–17) stimmte die Reihe danach nicht mehr.
+    /// </summary>
+    public static bool Consecutive(IReadOnlyList<string> numbers)
+    {
+        if (numbers.Count == 0)
+            return false;
+        var previous = -1;
+        foreach (var text in numbers)
+        {
+            if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                || (previous < 0 ? number % 2 == 0 : number != previous + 1))
+                return false;
+            previous = number;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Zwei Reihen in Gruppen zu 12 (bzw. 8), die Uplink-Ports am Ende (24+4, 48+4, 8+2 …) abgesetzt daneben; bis 8 Ports eine
+    /// Reihe in Vierergruppen, 4 Ports 2×2. Ohne vollständige, durchnummerierte Portliste (<paramref name="front"/> = false)
+    /// eine Reihe in Gruppen zu 12, weil die Lage oben oder unten dann nicht stimmen würde.
+    /// </summary>
+    public static IReadOnlyList<CablingFrontSection> Sections(int count, bool front)
+    {
+        static List<CablingFrontSection> Chunks(int start, int count, int size, bool twoRows) =>
+            [.. Enumerable.Range(0, (count + size - 1) / size).Select(i => new CablingFrontSection(start + i * size, Math.Min(size, count - i * size), twoRows))];
+        if (count <= 0)
+            return [];
+        if (!front)
+            return Chunks(0, count, 12, false);
+        static bool Even(int n) => n % 12 == 0 || n % 8 == 0;
+        var uplinks = Even(count) ? 0 : new[] { 4, 2 }.FirstOrDefault(k => count - k >= 8 && Even(count - k));
+        var main = count - uplinks;
+        var sections = main switch
+        {
+            4 => [new CablingFrontSection(0, 4, true)],
+            <= 8 => Chunks(0, main, 4, false),
+            // Achtergruppen nur beim 16-Port-Switch; größere Blöcke in Zwölfergruppen, der Rest am Ende kleiner.
+            _ => Chunks(0, main, main == 16 ? 8 : 12, true),
+        };
+        if (uplinks > 0)
+            sections.Add(new CablingFrontSection(main, uplinks, uplinks >= 4, Apart: true));
+        return sections;
+    }
+}
