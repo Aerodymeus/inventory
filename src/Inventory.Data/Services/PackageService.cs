@@ -40,6 +40,62 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
 
     public PackageRepository Repository => repository;
 
+    /// <summary>Pakete, deren Dateien gerade geschrieben werden; geprüft und eingetragen unter <see cref="ApprovalLock"/>.</summary>
+    private static readonly HashSet<int> FilesChanging = [];
+    private static readonly SemaphoreSlim ApprovalLock = new(1, 1);
+
+    /// <summary>
+    /// Sperrt die Freigabe, solange Dateien des Pakets geschrieben werden, und hebt sie davor und danach auf. Eine Freigabe, die
+    /// schon läuft, endet vor dem Eintragen und wird dann aufgehoben; eine spätere scheitert, bis die Sperre wieder weg ist.
+    /// </summary>
+    public async Task<IAsyncDisposable> BeginFileChangeAsync(int id, CancellationToken ct = default)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            FilesChanging.Add(id);
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+        await RevokeApprovalAsync(id, ct);
+        return new FileChange(this, id);
+    }
+
+    private sealed class FileChange(PackageService service, int id) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await service.RevokeApprovalAsync(id, CancellationToken.None);
+            }
+            finally
+            {
+                await ApprovalLock.WaitAsync();
+                FilesChanging.Remove(id);
+                ApprovalLock.Release();
+            }
+        }
+    }
+
+    /// <summary>Gibt unter <see cref="ApprovalLock"/> frei, außer während Dateien des Pakets geschrieben werden.</summary>
+    private async Task<T> ApproveLockedAsync<T>(int id, Func<Task<T>> approve, CancellationToken ct)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            if (FilesChanging.Contains(id))
+                throw new InvalidOperationException(L["Files of this package are being copied; approve it afterwards."]);
+            return await approve();
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+    }
+
     public async Task<List<Package>> ListAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -153,13 +209,15 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// <summary>Ebenen getrimmt, leere entfernt, / wie \ als Trenner; nichts übrig = null.</summary>
     public static string? NormalizeFolder(string? folder)
     {
-        var levels = (folder ?? "").Split('\\', '/').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
-        return levels.Length == 0 ? null : string.Join('\\', levels);
+        return Package.ClampFolder((folder ?? "").Split('\\', '/').Select(l => l.Trim()).Where(l => l.Length > 0));
     }
 
     /// <summary>Gibt das Paket zum Verteilen durch Operatoren und Zeitpläne frei.</summary>
     /// <exception cref="InvalidOperationException">Ein Paket ohne Schritte lässt sich nicht freigeben.</exception>
-    public async Task ApproveAsync(int id, string user, CancellationToken ct = default)
+    public Task ApproveAsync(int id, string user, CancellationToken ct = default) =>
+        ApproveLockedAsync(id, async () => { await ApproveCoreAsync(id, user, ct); return true; }, ct);
+
+    private async Task ApproveCoreAsync(int id, string user, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var package = await db.Packages.Include(p => p.Steps).FirstOrDefaultAsync(p => p.Id == id, ct) ?? throw new KeyNotFoundException(L["Package {0} not found", id]);
@@ -177,7 +235,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// Änderung dazwischen nicht ungesehen mit freigegeben wird.
     /// </summary>
     /// <returns>false, wenn sich das Paket seit <paramref name="reviewedModifiedUtc"/> geändert hat.</returns>
-    public async Task<bool> ApproveIfUnchangedAsync(int id, string user, DateTime reviewedModifiedUtc, CancellationToken ct = default)
+    public Task<bool> ApproveIfUnchangedAsync(int id, string user, DateTime reviewedModifiedUtc, CancellationToken ct = default) =>
+        ApproveLockedAsync(id, () => ApproveIfUnchangedCoreAsync(id, user, reviewedModifiedUtc, ct), ct);
+
+    private async Task<bool> ApproveIfUnchangedCoreAsync(int id, string user, DateTime reviewedModifiedUtc, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (!await db.PackageSteps.AnyAsync(s => s.PackageId == id, ct))

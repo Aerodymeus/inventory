@@ -169,7 +169,7 @@ public class PdqImportTests
         Assert.Equal(StepRunAs.LoggedOnUser, steps[1].RunAs);
         Assert.Equal([0, 128], steps[1].SuccessCodes);
 
-        Assert.Equal("msg.exe * /TIME:60 'Fertig, bitte neu starten'", steps[2].Script);
+        Assert.Equal("$ErrorActionPreference = 'Stop'\r\nmsg.exe * /TIME:60 'Fertig, bitte neu starten'\r\nexit $LASTEXITCODE", steps[2].Script);
         Assert.Contains(viewer.Warnings, w => w.Contains("client and server"));
     }
 
@@ -324,6 +324,7 @@ public class PdqImportTests
     [InlineData("Uninstall Mozilla Firefox 1.4", "Mozilla Firefox", false)]
     [InlineData("Citrix Workspace App 26.10.0.31 NICHT DEN INSTALLUSER AENDERN!!!", "Citrix Workspace", false)]
     [InlineData("Notepad++ (64-bit) 8.9.9.1", "Notepad", false)]
+    [InlineData("Firefox (Uninstall)", "Firefox", false)]
     public void Package_library_matches_need_the_same_program_name(string pdqName, string catalogName, bool expected) =>
         Assert.Equal(expected, PdqImportService.SameProgram(pdqName, catalogName));
 
@@ -534,6 +535,70 @@ public class PdqImportTests
             "<PackageStepCondition><TypeName>Registry</TypeName><ConditionMode>Exists</ConditionMode><Hive>HKEY_CURRENT_USER</Hive><Key>Software\\X</Key></PackageStepCondition>");
         Assert.Null(item.Package.Steps[0].Definition.Conditions);
         Assert.Contains(item.Warnings, w => w.Contains("HKEY_CURRENT_USER"));
+    }
+
+    private static JobStep Step(string xml) => One(xml).Package.Steps[0].Definition;
+
+    [Fact]
+    public void Share_backed_installers_keep_reboot_codes_and_the_install_timeout()
+    {
+        var step = Step(Install(@"$(Repository)\Tools\run.vbs"));
+        Assert.Equal([0, 3010, 1641], step.SuccessCodes);
+        Assert.Equal(3600, step.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void Reg_files_keep_their_parameters() =>
+        Assert.EndsWith("/reg:32", Step(Install(@"$(Repository)\x.reg").Replace("<MsiOperation>", "<Parameters>/reg:32</Parameters><MsiOperation>")).Script);
+
+    [Fact]
+    public void Typographic_quotes_are_escaped_and_msg_returns_its_exit_code()
+    {
+        var script = Step("<MessageStep><Message>Don’t restart</Message><Title>M</Title><TypeName>Message</TypeName><IsEnabled value=\"true\" /></MessageStep>").Script;
+        Assert.Contains("'Don’’t restart'", script);
+        Assert.EndsWith("exit $LASTEXITCODE", script);
+    }
+
+    /// <summary>param(...) muss am Anfang stehen; die Dateien werden davor kopiert und das Skript als eigener Block gestartet.</summary>
+    [Fact]
+    public void Scripts_with_a_param_block_run_after_the_copy_as_their_own_block()
+    {
+        var script = Step($"""<PowerShellStep><Script>param($a)\nWrite-Output $a</Script><Files>{Repository}\x.txt</Files><Title>S</Title><TypeName>PowerShell</TypeName><IsEnabled value="true" /></PowerShellStep>""").Script;
+        Assert.StartsWith("Copy-Item", script);
+        Assert.Contains("& ([scriptblock]::Create('param($a)", script);
+    }
+
+    [Fact]
+    public void A_drive_root_keeps_its_separator() =>
+        Assert.Equal(@"C:\", Step("""<FileCopyStep><Source>C:\</Source><Target>D:\Copy</Target><Mode>Folder</Mode><CopyAllFiles value="true" /><IncludeSubFolders value="true" /><Title>F</Title><TypeName>FileCopy</TypeName><IsEnabled value="true" /></FileCopyStep>""").SourcePath);
+
+    [Fact]
+    public void Sources_outside_the_repository_warn_when_copying() =>
+        Assert.Contains(One(Install(@"\\other\share\setup.vbs")).Warnings, w => w.Contains("outside the repository and stays on the share"));
+
+    [Fact]
+    public void Deep_folders_are_shortened() =>
+        Assert.Equal(Package.MaxFolderLevels, Assert.Single(Packages($"<Package><Name>P</Name><Path>Packages\\{string.Join('\\', Enumerable.Range(1, 40))}\\P</Path></Package>")).Folder.Split('\\').Length);
+
+    /// <summary>Berechnete Spalten wertet SQLite beim Lesen aus; eine präparierte Datei könnte damit riesige Werte erzeugen.</summary>
+    [Fact]
+    public void Database_reader_rejects_generated_columns()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, "ALTER TABLE PackageDefinitions ADD COLUMN Big TEXT GENERATED ALWAYS AS (zeroblob(1000)) VIRTUAL");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static List<PdqImportItem> Packages(string packages) =>

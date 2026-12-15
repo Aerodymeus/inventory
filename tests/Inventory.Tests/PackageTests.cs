@@ -765,4 +765,29 @@ public sealed class PackageTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.UndoReplaceAsync(a.Id));
         Assert.Equal(["neu"], (await _packages.GetAsync(a.Id))!.Steps.Select(s => s.Definition.Name));
     }
+
+    /// <summary>Während Dateien kopiert werden, lässt sich nicht freigeben; danach ist die Freigabe aufgehoben.</summary>
+    [Fact]
+    public async Task Approval_is_blocked_while_files_are_copied()
+    {
+        var p = await _packages.SaveAsync(null, "P", null, null);
+        await _packages.SaveStepAsync(p.Id, null, Command("p"), null);
+        await _packages.ApproveAsync(p.Id, "vorher");
+
+        var change = await _packages.BeginFileChangeAsync(p.Id);
+        Assert.False((await _packages.GetAsync(p.Id))!.IsApproved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ApproveAsync(p.Id, "währenddessen"));
+        await change.DisposeAsync();
+
+        var after = (await _packages.GetAsync(p.Id))!;
+        Assert.False(after.IsApproved);
+        Assert.True(await _packages.ApproveIfUnchangedAsync(p.Id, "danach", after.ModifiedUtc));
+    }
+
+    [Fact]
+    public void Folders_are_limited_in_depth_and_length()
+    {
+        Assert.Equal(Package.MaxFolderLevels, PackageService.NormalizeFolder(string.Join('\\', Enumerable.Range(1, 50)))!.Split('\\').Length);
+        Assert.True(PackageService.NormalizeFolder(new string('x', 300) + "\\" + new string('y', 300))!.Length <= Package.MaxFolderLength);
+    }
 }

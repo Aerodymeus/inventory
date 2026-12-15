@@ -11,6 +11,22 @@ public class Package
     public string? Description { get; set; }
     /// <summary>Ordner in der Baumansicht, Ebenen mit \ getrennt (z. B. Firma\Tools); null = oberste Ebene. Ordnet nur.</summary>
     public string? Folder { get; set; }
+
+    /// <summary>Tiefer bzw. länger wird ein Ordner nicht: die Baumansicht zerlegt den Pfad je Ebene neu.</summary>
+    public const int MaxFolderLevels = 10, MaxFolderLength = 400;
+
+    /// <summary>Die Ebenen bis zu den Grenzen oben, mit \ verbunden; nichts übrig = null.</summary>
+    public static string? ClampFolder(IEnumerable<string> levels)
+    {
+        var kept = new List<string>();
+        foreach (var level in levels.Take(MaxFolderLevels))
+        {
+            if (kept.Sum(l => l.Length + 1) + level.Length > MaxFolderLength)
+                break;
+            kept.Add(level);
+        }
+        return kept.Count == 0 ? null : string.Join('\\', kept);
+    }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime ModifiedUtc { get; set; } = DateTime.UtcNow;
     public List<PackageStep> Steps { get; set; } = [];

@@ -37,9 +37,9 @@ public static class PdqInventoryReader
         var software = new Dictionary<string, List<string>>();
         using (var command = db.CreateCommand())
         {
-            command.CommandText = "SELECT c.Name, a.Name FROM Applications a JOIN Computers c ON c.ComputerId = a.ComputerId WHERE a.Name IS NOT NULL AND c.Name IS NOT NULL";
+            // Eine Zeile je ComputerId: doppelte IDs in einer präparierten Datei vervielfachten sonst die Zeilen des Joins.
+            command.CommandText = "SELECT c.Name, a.Name FROM Applications a JOIN (SELECT ComputerId, MIN(Name) AS Name FROM Computers GROUP BY ComputerId) c ON c.ComputerId = a.ComputerId WHERE a.Name IS NOT NULL AND c.Name IS NOT NULL";
             using var reader = command.ExecuteReader();
-            // Doppelte ComputerId in einer präparierten Datei vervielfachen die Zeilen des Joins; hier ist Schluss.
             for (var count = 0; reader.Read(); count++)
             {
                 if (count == PdqDatabaseReader.MaxRows)

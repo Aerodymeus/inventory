@@ -93,7 +93,7 @@ public static class PdqImporter
         {
             PdqId = long.TryParse(V(p, "PackageId"), out var id) ? id : null,
             Path = path,
-            Folder = segments.Length > 2 ? string.Join('\\', segments[1..^1]) : "",
+            Folder = Package.ClampFolder(segments.Length > 2 ? segments[1..^1] : []) ?? "",
             Library = V(p, "LibraryPackageId") is not null,
             Package = new Package
             {
@@ -102,6 +102,8 @@ public static class PdqImporter
                 Description = V(p, "Description"),
             },
         };
+        if (segments.Length > 2 && item.Folder.Length < string.Join('\\', segments[1..^1]).Length)
+            item.Warnings.Add(L["The folder is too deep or too long; it is shortened to \"{0}\".", item.Folder]);
         var context = new Context(L, item.Warnings, item.Files, copyToPackage, repository, V(definition, "RunAs"),
             B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null);
         var packageConditions = definition.Element("Conditions")?.Elements("PackageStepCondition").ToList() ?? [];
@@ -128,6 +130,9 @@ public static class PdqImporter
             step.RunAs = RunAs(V(s, "RunAs") ?? context.RunAs, title, context, step.RunAs);
             if (step.Type == StepType.FileCopy && step.RunAs == StepRunAs.LoggedOnUser)
                 context.Warn(L["\"{0}\": file copies run as System; user paths such as %APPDATA% point to the System profile.", title]);
+            // Installer brauchen oft länger als die allgemeinen zehn Minuten; die Oberfläche schlägt für sie eine Stunde vor.
+            if (type == "Install")
+                step.TimeoutSeconds = 3600;
             if (context.TimeoutSeconds is { } timeout)
                 step.TimeoutSeconds = timeout;
             switch (V(s, "ErrorMode"))
@@ -247,6 +252,8 @@ public static class PdqImporter
                 }
                 if (c.CopyToPackage && file.Length > 0 && c.Relative(file) is not null)
                     c.Warn(c.L["\"{0}\": still started from the share; this kind of installer is not copied.", title]);
+                else if (c.CopyToPackage && file.Length > 0)
+                    c.Warn(c.L["\"{0}\": {1} is outside the repository and stays on the share.", title, file]);
                 share:
                 if (command.Length == 0)
                     command = InstallCommand(file, c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
@@ -256,7 +263,9 @@ public static class PdqImporter
                 if (!string.IsNullOrEmpty(folderOnShare) && Files(s, c).Any())
                     c.Warn(c.L["\"{0}\": runs in the installer's folder on the share; additional files are copied to the job folder, not beside the installer.", title]);
                 var pushd = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
-                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + pushd + command, SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                // Wie der Install-Schritt des Runners: ohne eigene Angabe zählen auch "Neustart nötig" (3010, 1641) als Erfolg.
+                var codes = Codes(V(s, "SuccessCodes"));
+                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + pushd + command, SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] };
             }
             case "Command":
                 var script = c.Expand(V(s, "Command")).Trim();
@@ -266,7 +275,7 @@ public static class PdqImporter
             case "PowerShell":
                 if (!string.IsNullOrWhiteSpace(V(s, "CustomCommandLine")))
                     c.Warn(c.L["\"{0}\": custom PowerShell command line is ignored.", title]);
-                return new JobStep { Type = StepType.PowerShell, Script = CopyFilesPowerShell(s, c) + c.Expand(V(s, "Script")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                return new JobStep { Type = StepType.PowerShell, Script = WithFiles(CopyFilesPowerShell(s, c), c.Expand(V(s, "Script"))), SuccessCodes = Codes(V(s, "SuccessCodes")) };
             case "FileCopy":
                 return FileCopy(s, title, c);
             case "Sleep":
@@ -280,7 +289,7 @@ public static class PdqImporter
                 var wait = B(s, "WaitForUser") ? " /W" : "";
                 var time = int.TryParse(V(s, "ShowForSeconds"), out var show) && show > 0 ? $" /TIME:{show}" : "";
                 c.Warn(c.L["\"{0}\": message via msg.exe, which Windows Home does not have.", title]);
-                return new JobStep { Type = StepType.PowerShell, Script = $"msg.exe *{time}{wait} {Quote(V(s, "Message") ?? "")}", RunAs = StepRunAs.System };
+                return new JobStep { Type = StepType.PowerShell, Script = $"$ErrorActionPreference = 'Stop'\r\nmsg.exe *{time}{wait} {Quote(V(s, "Message") ?? "")}\r\nexit $LASTEXITCODE", RunAs = StepRunAs.System };
             }
             case "NestedPackage":
                 return new JobStep { Type = StepType.Command };
@@ -302,7 +311,7 @@ public static class PdqImporter
             case ".msu": return $"wusa.exe {quoted} /quiet /norestart{extra}";
             case ".bat" or ".cmd": return $"call {quoted}{extra}";
             case ".ps1": return $"powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {quoted}{extra}";
-            case ".reg": return $"reg.exe import {quoted}";
+            case ".reg": return $"reg.exe import {quoted}{extra}";
             case ".vbs": return $"cscript.exe //NoLogo {quoted}{extra}";
             case ".appx" or ".appxbundle" or ".msix" or ".msixbundle":
                 c.Warn(c.L["\"{0}\": app package is provisioned for all users (Add-AppxProvisionedPackage).", title]);
@@ -324,27 +333,49 @@ public static class PdqImporter
     private static string CopyFilesCommand(XElement s, Context c) =>
         string.Concat(Files(s, c).Select(f => $"copy /y \"{f}\" . >nul && "));
 
+    /// <summary>
+    /// param(...) und using müssen am Anfang eines Skripts stehen; davor kopierte Dateien brächen es. Dann läuft das Skript
+    /// als eigener Skriptblock nach dem Kopieren.
+    /// </summary>
+    private static string WithFiles(string copy, string script) =>
+        copy.Length == 0 || !Regex.IsMatch(script, @"^\s*(using\s+(namespace|module|assembly)\b|param\s*\(|\[CmdletBinding)", RegexOptions.IgnoreCase | RegexOptions.Multiline)
+            ? copy + script
+            : copy + $"& ([scriptblock]::Create({Quote(script)}))";
+
     private static string CopyFilesPowerShell(XElement s, Context c) =>
         string.Concat(Files(s, c).Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination . -Force -ErrorAction Stop\r\n"));
 
     private static JobStep FileCopy(XElement s, string title, Context c)
     {
-        var source = c.Expand(V(s, "Source")).TrimEnd('\\');
+        // Eine Laufwerkswurzel behält ihren Trenner: "C:" allein wäre das aktuelle Verzeichnis des Laufwerks.
+        var source = c.Expand(V(s, "Source"));
+        source = Regex.IsMatch(source, @"^[A-Za-z]:\\*$") ? source[..2] + "\\" : source.TrimEnd('\\');
         var target = c.Expand(V(s, "Target"));
         if (!B(s, "AllowOverwrite"))
             c.Warn(c.L["\"{0}\": existing files are overwritten.", title]);
         var relative = c.Relative(source);
+        void WarnOutside()
+        {
+            if (c.CopyToPackage && source.Length > 0)
+                c.Warn(c.L["\"{0}\": {1} is outside the repository and stays on the share.", title, source]);
+        }
         if (V(s, "Mode") != "Folder")
         {
             if (relative is null)
+            {
+                WarnOutside();
                 return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target.TrimEnd('\\') + "\\" };
+            }
             c.Stage(new PdqFile(source, relative, false), title);
             return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target.TrimEnd('\\') + "\\" };
         }
         if (B(s, "CopyAllFiles") && B(s, "IncludeSubFolders"))
         {
             if (relative is null)
+            {
+                WarnOutside();
                 return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target };
+            }
             c.Stage(new PdqFile(source, relative, true), title);
             return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target };
         }
@@ -358,7 +389,7 @@ public static class PdqImporter
         {
             Type = StepType.PowerShell,
             // Umgebungsvariablen wie %ProgramData% löst PDQ auf dem Ziel auf; PowerShell nimmt sie sonst wörtlich.
-            Script = $"$source = [Environment]::ExpandEnvironmentVariables({Quote(source + "\\*")})\r\n"
+            Script = $"$source = [Environment]::ExpandEnvironmentVariables({Quote(source.TrimEnd('\\') + "\\*")})\r\n"
                 + $"$target = [Environment]::ExpandEnvironmentVariables({Quote(target)})\r\n"
                 + "New-Item -ItemType Directory -Force -Path $target -ErrorAction Stop | Out-Null\r\n"
                 + $"Copy-Item -Path $source -Include {string.Join(",", patterns.Select(Quote))} -Destination $target -Force -ErrorAction Stop{(B(s, "IncludeSubFolders") ? " -Recurse" : "")}",
@@ -496,7 +527,8 @@ public static class PdqImporter
             .Select(code => int.TryParse(code, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? (int?)value : null)
             .OfType<int>().ToList();
 
-    private static string Quote(string text) => "'" + text.Replace("'", "''") + "'";
+    /// <summary>PowerShell-Literal in einfachen Anführungszeichen; PowerShell zählt auch typografische (‘ ’ ‚ ‛) als solche.</summary>
+    internal static string Quote(string text) => "'" + Regex.Replace(text, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'";
 
     /// <summary>Wert eines Kindelements: Text oder Attribut value; leer und "null" gelten als nicht gesetzt.</summary>
     internal static string? V(XElement e, string name)

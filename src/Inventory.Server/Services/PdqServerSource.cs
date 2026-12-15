@@ -22,6 +22,9 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
     /// <summary>Ab diesem Alter warnt der Import: PDQ sichert nur nach Zeitplan, Änderungen danach fehlen.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(7);
 
+    /// <summary>Größer darf weder die geholte Sicherung noch die entpackte Datenbank sein (wie beim Hochladen).</summary>
+    public const long MaxBytes = 1L << 30;
+
     /// <summary>
     /// Die zu durchsuchenden Ordner als UNC-Pfade: der angegebene Ordner (lokaler Pfad auf dem PDQ-Server, wie PDQ ihn
     /// unter Preferences › Database zeigt), danach der Standardordner. Null, wenn der Ordner kein lokaler Pfad ist.
@@ -63,24 +66,25 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
             var (copy, fileName, modified) = await smb.RunAsAsync(new RemoteTarget(host, credential), () =>
             {
                 var backups = new List<FileInfo>();
+                string? unreadable = null;
                 for (var i = 0; i < folders.Length; i++)
                 {
                     try
                     {
                         backups.AddRange(new DirectoryInfo(folders[i]).GetFiles(prefix + "*"));
                     }
-                    // Neben einem angegebenen Ordner ist der Standardordner nur Rückfall: fehlt er, ist das normal.
-                    catch (Exception e) when (i == 0 && e is IOException or UnauthorizedAccessException)
-                    {
-                        throw new InvalidOperationException(L["{0} cannot be read: {1}", folders[i], e.Message]);
-                    }
+                    // Der angegebene Ordner zählt nur, wenn auch der Standardordner nichts liefert; fehlt dieser, ist das normal.
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
+                        if (i == 0)
+                            unreadable = L["{0} cannot be read: {1}", folders[i], e.Message];
                     }
                 }
                 var newest = backups.Where(f => f.Name.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || IsPacked(f.Name)).MaxBy(f => f.LastWriteTimeUtc);
                 if (newest is null)
-                    throw new InvalidOperationException(L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folders[0], name]);
+                    throw new InvalidOperationException(unreadable ?? L["{0} contains no backup of {1}. Create one in {1} (Preferences › Database) or upload the file.", folders[0], name]);
+                if (newest.Length > MaxBytes)
+                    throw new InvalidOperationException(L["The backup {0} is larger than {1} MB.", newest.Name, MaxBytes >> 20]);
                 Directory.CreateDirectory(work);
                 var local = Path.Combine(work, "backup" + Path.GetExtension(newest.Name));
                 newest.CopyTo(local, overwrite: true);
@@ -119,9 +123,18 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         {
             await using var input = new System.IO.Compression.GZipStream(File.OpenRead(packed), System.IO.Compression.CompressionMode.Decompress);
             await using var output = File.Create(target);
-            await input.CopyToAsync(output, ct);
+            var buffer = new byte[81920];
+            for (int read; (read = await input.ReadAsync(buffer, ct)) > 0;)
+            {
+                if (output.Length + read > MaxBytes)
+                    throw new InvalidOperationException(L["The backup is larger than {0} MB when unpacked.", MaxBytes >> 20]);
+                await output.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
             return;
         }
+        // Die Größe steht unkomprimiert im Kopf des Archivs; so wird nichts Übergroßes erst entpackt.
+        if (CabUnpackedSize(packed) is not { } size || size > MaxBytes)
+            throw new InvalidOperationException(L["The backup is larger than {0} MB when unpacked.", MaxBytes >> 20]);
         // CAB entpackt Windows selbst (expand.exe); der Inhalt ist die eine .db-Datei.
         var folder = Path.Combine(Path.GetDirectoryName(packed)!, "unpacked");
         Directory.CreateDirectory(folder);
@@ -139,5 +152,40 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         if (process.ExitCode != 0 || database is null)
             throw new InvalidOperationException(L["The backup could not be unpacked: {0}", (await output2).Trim()]);
         File.Move(database, target, overwrite: true);
+    }
+
+    /// <summary>
+    /// Summe der unkomprimierten Größen aller Dateien im CAB-Kopf (CFHEADER: "MSCF", coffFiles bei 16, cFiles bei 28;
+    /// je CFFILE cbFile, 16 feste Bytes und ein mit 0 endender Name); null, wenn es kein CAB ist.
+    /// </summary>
+    internal static long? CabUnpackedSize(string path)
+    {
+        using var reader = new BinaryReader(File.OpenRead(path));
+        if (reader.BaseStream.Length < 36 || reader.ReadUInt32() != 0x4643534D)
+            return null;
+        reader.BaseStream.Position = 16;
+        var offset = reader.ReadUInt32();
+        reader.BaseStream.Position = 28;
+        var count = reader.ReadUInt16();
+        if (offset >= reader.BaseStream.Length)
+            return null;
+        reader.BaseStream.Position = offset;
+        long total = 0;
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                total += reader.ReadUInt32();
+                reader.BaseStream.Position += 12;
+                for (var n = 0; reader.ReadByte() != 0; n++)
+                    if (n > 256)
+                        return null;
+            }
+        }
+        catch (EndOfStreamException)
+        {
+            return null;
+        }
+        return total;
     }
 }

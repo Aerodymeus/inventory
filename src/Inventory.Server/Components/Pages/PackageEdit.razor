@@ -423,7 +423,21 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesApprove))
             return;
-        await PackageService.ApproveAsync(Id, await Audit.UserNameAsync());
+        // Nur den angezeigten Stand: hat ein Import oder Wiederherstellen das Paket inzwischen geändert, erst neu ansehen.
+        try
+        {
+            if (!await PackageService.ApproveIfUnchangedAsync(Id, await Audit.UserNameAsync(), _package!.ModifiedUtc))
+            {
+                Snackbar.Add(L["The package was changed in the meantime. Check it again before approving."], Severity.Warning);
+                await ReloadAsync();
+                return;
+            }
+        }
+        catch (InvalidOperationException e)
+        {
+            Snackbar.Add(e.Message, Severity.Error);
+            return;
+        }
         await Audit.LogAsync(L["Package approved"], $"{_package!.Name} {_package.Version}".Trim());
         await ReloadAsync();
     }

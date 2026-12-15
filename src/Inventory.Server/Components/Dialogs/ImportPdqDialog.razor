@@ -66,10 +66,13 @@
                     <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
                     <MudText Typo="Typo.caption">@L["Reading …"]</MudText>
                 }
-                @if (!_fromServer && _file is not null && !IsDatabase)
+                @if (_fromServer || _file is not null)
                 {
+                    @* Die Datenbank kennt $(Repository) selbst, oft aber nur als Laufwerkspfad des PDQ-Servers: dann hier die Freigabe angeben. *@
                     <MudTextField @bind-Value="_repository" Label="$(Repository)" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="\\server\Repository"
-                                  HelperText="@L["UNC path of the PDQ repository; installers are started from there. The computer accounts need read access."]" />
+                                  HelperText="@(_fromServer || IsDatabase
+                                      ? L["Optional: UNC path of the PDQ repository, replacing the one in the database (needed if that is a local path on the PDQ server)."]
+                                      : L["UNC path of the PDQ repository; installers are started from there. The computer accounts need read access."])" />
                 }
                 @* Kopieren liest Pfade aus der Datei mit dem Konto des Servers: nur für Administratoren. *@
                 @if (_mayUseCredentials && (_fromServer || (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository)))))
@@ -268,7 +271,7 @@
                 try
                 {
                     await using var stream = File.OpenRead(fetched.Path);
-                    _preview = await Import.ReadAsync(stream, fetched.FileName, null, _copyFiles && _mayUseCredentials);
+                    _preview = await Import.ReadAsync(stream, fetched.FileName, _repository, _copyFiles && _mayUseCredentials);
                 }
                 finally
                 {

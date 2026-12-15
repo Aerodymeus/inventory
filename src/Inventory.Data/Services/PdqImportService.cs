@@ -49,7 +49,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     private readonly IStringLocalizer L = localizer ?? PassthroughLocalizer.Instance;
     private const int MaxImportDepth = 32;
 
-    /// <param name="repository">Nur für den XML-Export: Wert von $(Repository). Die Datenbank kennt ihn selbst.</param>
+    /// <param name="repository">Wert von $(Repository); beim XML-Export nötig, bei der Datenbank ersetzt er deren eigenen Wert.</param>
     /// <param name="copyFiles">Installer aus dem Repository in den Paketordner kopieren statt sie von der Freigabe zu starten.</param>
     public async Task<PdqPreview> ReadAsync(Stream file, string fileName, string? repository, bool copyFiles = false, CancellationToken ct = default)
     {
@@ -64,8 +64,15 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 await using (var copy = File.Create(path))
                     await file.CopyToAsync(copy, ct);
                 var result = PdqDatabaseReader.Read(path, L);
-                repository = result.Repository;
                 warning = result.Warning;
+                repository = !string.IsNullOrWhiteSpace(repository) ? repository.Trim()
+                    : string.IsNullOrWhiteSpace(result.Repository) ? null : result.Repository.Trim();
+                // Ein Laufwerkspfad gilt nur auf dem PDQ-Server: auf den Zielrechnern bzw. dem Inventory-Server wäre es deren Platte.
+                if (repository is not null && Regex.IsMatch(repository, @"^[A-Za-z]:"))
+                {
+                    warning = string.Join(" ", new[] { warning, L["The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", repository].Value }.OfType<string>());
+                    repository = null;
+                }
                 items = PdqImporter.Map(result.Packages, repository, L, copyFiles);
             }
             finally
@@ -102,6 +109,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         // Bibliothekspakete und eingebettete Pakete (typisch Laufzeiten wie .NET oder VC++) gibt es oft fertig über winget.
         var embedded = items.SelectMany(i => i.Nested).Select(n => n.Target).OfType<PdqImportItem>().ToHashSet();
         await SuggestCatalogAsync(rows.Where(r => r.Item.Library || embedded.Contains(r.Item)).ToList(), ct);
+        if (copyFiles && repository is null)
+            warning = string.Join(" ", new[] { warning, L["$(Repository) is unknown; installers are not copied."].Value }.OfType<string>());
         return new PdqPreview(rows, repository, warning);
     }
 
@@ -214,9 +223,12 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
 
     private static readonly HashSet<string> NoiseWords = new(["x64", "x86", "64bit", "32bit", "64-bit", "32-bit", "enterprise", "for", "business", "app", "client"], StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Name ohne Klammerzusätze, Versionsnummern (1.2, 26.003.22110) und Zusätze wie "64bit" oder "Enterprise".</summary>
+    /// <summary>
+    /// Name ohne Klammern, Versionsnummern (1.2, 26.003.22110) und Zusätze wie "64bit" oder "Enterprise". Der Inhalt einer
+    /// Klammer zählt mit: "Firefox (Uninstall)" ist nicht der Firefox-Installer.
+    /// </summary>
     private static List<string> Words(string name) =>
-        [.. Regex.Replace(name, @"\(.*?\)", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        [.. name.Replace('(', ' ').Replace(')', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(w => !Regex.IsMatch(w, @"^v?\d+(\.\d+)+$") && !NoiseWords.Contains(w))];
 
     // "+" und "#" unterscheiden Programme: Notepad++ ist nicht Notepad, C# nicht C.
@@ -251,7 +263,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             path.Remove(row);
             done.Add(row);
 
-            if (!row.Selected || (row.HasConflict && row.Action == PdqConflict.Skip))
+            // Mit gewähltem Bibliothekspaket gilt die Konfliktwahl nicht; der Dialog blendet sie dann auch aus.
+            var fromCatalog = row.UseCatalog && row.CatalogMatch is not null;
+            if (!row.Selected || (row.HasConflict && row.Action == PdqConflict.Skip && !fromCatalog))
             {
                 // Ein übersprungenes Paket mit gleichnamigem Bestand: Einbettungen zeigen auf den Bestand.
                 if (row.Selected && row.Existing is not null)
@@ -304,9 +318,21 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     replaced++;
                     return;
                 }
-                var newPackage = await packages.SaveAsync(null, row.Name, draft.Version, draft.Description, ct);
+                // Ein eben angelegtes Bibliothekspaket (oder jemand anderes) kann den Namen inzwischen belegt haben.
+                var name = row.Name.Trim();
+                await using (var check = await dbFactory.CreateDbContextAsync(ct))
+                {
+                    var names = (await check.Packages.AsNoTracking().Select(p => p.Name).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (names.Contains(name))
+                    {
+                        var unique = UniqueName(name, names);
+                        errors.Add(L["{0}: the name is taken meanwhile; imported as {1}.", name, unique]);
+                        name = unique;
+                    }
+                }
+                var newPackage = await packages.SaveAsync(null, name, draft.Version, draft.Description, ct);
                 ids[row.Item] = newPackage.Id;
-                changed.Add(row.Name);
+                changed.Add(name);
                 await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
                 foreach (var step in draft.Steps)
                     await packages.SaveStepAsync(newPackage.Id, null, step.Definition, step.NestedPackageId, ct);
@@ -334,14 +360,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     {
         if (row.Item.Files.Count == 0)
             return;
-        try
-        {
-            await CopyFilesCoreAsync(row, packageId, errors, ct);
-        }
-        finally
-        {
-            await packages.RevokeApprovalAsync(packageId, CancellationToken.None);
-        }
+        // Während des Kopierens lässt sich das Paket nicht freigeben; vorher und nachher ist die Freigabe aufgehoben.
+        await using var change = await packages.BeginFileChangeAsync(packageId, ct);
+        await CopyFilesCoreAsync(row, packageId, errors, ct);
     }
 
     private async Task CopyFilesCoreAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)

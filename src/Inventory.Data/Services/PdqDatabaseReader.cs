@@ -32,6 +32,10 @@ public static class PdqDatabaseReader
             command.Parameters.AddWithValue("$name", name);
             if (command.ExecuteScalar() is not string sql || sql.TrimStart().StartsWith("CREATE VIRTUAL", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(invalid);
+            // Berechnete Spalten (hidden 2 und 3) wertet SQLite beim Lesen aus, auch schreibgeschützt: beliebig große Werte.
+            command.CommandText = "SELECT COUNT(*) FROM pragma_table_xinfo($name) WHERE hidden <> 0";
+            if (Convert.ToInt64(command.ExecuteScalar()) != 0)
+                throw new InvalidDataException(invalid);
         }
     }
 
@@ -83,12 +87,21 @@ public static class PdqDatabaseReader
         var stepConditions = conditions.Where(c => Text(c, "PackageStepId") != "").ToLookup(c => Id(c, "PackageStepId"));
         var packageConditions = conditions.Where(c => Text(c, "PackageStepId") == "").ToLookup(c => Id(c, "PackageDefinitionId"));
         var stepsByDefinition = steps.ToLookup(s => Id(s, "PackageDefinitionId"));
+        // Schritt-IDs sind in PDQ eindeutig; doppelte vervielfachten die Bedingungen je Schritt.
+        var stepIds = new HashSet<long>();
+        if (!steps.All(s => stepIds.Add(Id(s, "PackageStepId"))))
+            throw new InvalidDataException(invalid);
+        // Viele Pakete auf derselben Definition vervielfachen deren Schritte; die Ausgabe insgesamt ist begrenzt wie jede Tabelle.
+        long emitted = 0;
 
         // Das Auto Download Archive enthält nur ältere Bibliotheksversionen.
         var packages = new List<XElement>();
         foreach (var package in Rows(db, @"SELECT * FROM Packages WHERE Path LIKE 'Packages\%' OR Path LIKE 'Private Packages\%' ORDER BY Path"))
         {
             var definitionId = Id(package, "PackageDefinitionId");
+            emitted += 1 + packageConditions[definitionId].Count() + stepsByDefinition[definitionId].Sum(s => 1 + stepConditions[Id(s, "PackageStepId")].Count());
+            if (emitted > MaxRows)
+                throw new InvalidDataException(invalid);
             var definition = definitions.TryGetValue(definitionId, out var d) ? new XElement("PackageDefinition", d.Elements()) : new XElement("PackageDefinition");
             definition.Add(ConditionList(packageConditions[definitionId]));
             definition.Add(new XElement("Steps", stepsByDefinition[definitionId].Select(s =>

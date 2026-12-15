@@ -12110,4 +12110,34 @@
   <data name="Name conflict for {0}" xml:space="preserve">
     <value>Namenskonflikt bei {0}</value>
   </data>
+  <data name="The folder is too deep or too long; it is shortened to &quot;{0}&quot;." xml:space="preserve">
+    <value>Der Ordner ist zu tief oder zu lang; er wird auf „{0}“ gekürzt.</value>
+  </data>
+  <data name="&quot;{0}&quot;: {1} is outside the repository and stays on the share." xml:space="preserve">
+    <value>„{0}“: {1} liegt außerhalb des Repositorys und bleibt auf der Freigabe.</value>
+  </data>
+  <data name="The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved." xml:space="preserve">
+    <value>Das Repository {0} ist ein lokaler Pfad auf dem PDQ-Server. Bitte dessen Freigabe als $(Repository) angeben; bis dahin wird nichts kopiert und $(Repository) bleibt unaufgelöst.</value>
+  </data>
+  <data name="$(Repository) is unknown; installers are not copied." xml:space="preserve">
+    <value>$(Repository) ist unbekannt; Installer werden nicht kopiert.</value>
+  </data>
+  <data name="{0}: the name is taken meanwhile; imported as {1}." xml:space="preserve">
+    <value>{0}: Der Name ist inzwischen vergeben; importiert als {1}.</value>
+  </data>
+  <data name="Files of this package are being copied; approve it afterwards." xml:space="preserve">
+    <value>Die Dateien dieses Pakets werden gerade kopiert; bitte danach freigeben.</value>
+  </data>
+  <data name="The package was changed in the meantime. Check it again before approving." xml:space="preserve">
+    <value>Das Paket wurde inzwischen geändert. Bitte vor dem Freigeben erneut prüfen.</value>
+  </data>
+  <data name="The backup {0} is larger than {1} MB." xml:space="preserve">
+    <value>Die Sicherung {0} ist größer als {1} MB.</value>
+  </data>
+  <data name="The backup is larger than {0} MB when unpacked." xml:space="preserve">
+    <value>Die Sicherung ist entpackt größer als {0} MB.</value>
+  </data>
+  <data name="Optional: UNC path of the PDQ repository, replacing the one in the database (needed if that is a local path on the PDQ server)." xml:space="preserve">
+    <value>Optional: UNC-Pfad des PDQ-Repositorys statt des Werts aus der Datenbank (nötig, wenn dieser ein lokaler Pfad auf dem PDQ-Server ist).</value>
+  </data>
 </root>
