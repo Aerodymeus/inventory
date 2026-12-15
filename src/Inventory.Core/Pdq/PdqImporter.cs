@@ -130,6 +130,9 @@ public static class PdqImporter
 
             if (type == "Install" && V(s, "MsiOperation") != "Uninstall")
                 item.Installs = true;
+            // Beim Ausführen tritt das eingebettete Paket an die Stelle des Schritts; dessen eigene Einstellungen greifen nicht.
+            if (type == "NestedPackage" && (step.Conditions is { IsEmpty: false } || step.ContinueOnError))
+                item.Warnings.Add(context.L["\"{0}\": conditions and error handling of the nested package step are not applied; its steps run with their own.", title]);
             if (type == "NestedPackage")
                 item.Nested.Add(new PdqNestedReference
                 {
@@ -160,12 +163,36 @@ public static class PdqImporter
             return text;
         }
 
-        /// <summary>Pfad relativ zum Repository, wenn kopiert wird und die Datei darin liegt; sonst null.</summary>
-        public string? Relative(string path) =>
-            CopyToPackage && Repository is not null && path.Length > Repository.Length + 1 && path.StartsWith(Repository, StringComparison.OrdinalIgnoreCase)
-            && path[Repository.Length] is '\\' or '/'
-                ? path[(Repository.Length + 1)..].Replace('/', '\\')
-                : null;
+        /// <summary>
+        /// Pfad relativ zum Repository, wenn kopiert wird und die Datei darin liegt; sonst null. Ein Rest mit "..", "."
+        /// leeren Ebenen oder ":" zählt als außerhalb: er könnte aus dem Repository oder später aus dem Paketordner führen.
+        /// </summary>
+        public string? Relative(string path)
+        {
+            if (!CopyToPackage || Repository is null || path.Length <= Repository.Length + 1 || !path.StartsWith(Repository, StringComparison.OrdinalIgnoreCase)
+                || path[Repository.Length] is not ('\\' or '/'))
+                return null;
+            var relative = path[(Repository.Length + 1)..].Replace('/', '\\');
+            return relative.Contains(':') || relative.Split('\\').Any(part => part is "" or "." or "..") ? null : relative;
+        }
+
+        /// <summary>
+        /// Legt eine Datei für den Paketordner fest. Belegt schon eine andere Quelle denselben Zielpfad, gewinnt die erste,
+        /// und es gibt eine Warnung (der flache Arbeitsordner von PDQ kennt solche Kollisionen auch).
+        /// </summary>
+        public void Stage(PdqFile file, string title)
+        {
+            if (Files.FirstOrDefault(f => f.RelativePath.Equals(file.RelativePath, StringComparison.OrdinalIgnoreCase) && f.Directory == file.Directory) is { } other)
+            {
+                if (!other.Source.Equals(file.Source, StringComparison.OrdinalIgnoreCase))
+                    Warn(L["\"{0}\": {1} has the same name as a file of another step and is not copied.", title, file.Source]);
+                return;
+            }
+            Files.Add(file);
+        }
+
+        /// <summary>Letzte Ebene eines Pfads mit "\" als Trenner, unabhängig vom Betriebssystem des Servers.</summary>
+        public static string FileName(string relative) => relative[(relative.LastIndexOf('\\') + 1)..];
 
         public void Warn(string warning)
         {
@@ -186,15 +213,22 @@ public static class PdqImporter
                 if (command.Length == 0 && V(s, "MsiOperation") != "Uninstall" && c.Relative(file) is { } relative
                     && System.IO.Path.GetExtension(file).ToLowerInvariant() is ".msi" or ".msp" or ".msu" or ".exe" or ".bat" or ".cmd" or ".ps1")
                 {
-                    var folder = System.IO.Path.GetDirectoryName(relative) ?? "";
+                    // Der Runner startet den Installer in seinem Ordner; Zusatzdateien legt PDQ daneben, hier genauso.
+                    var name = Context.FileName(relative);
+                    var folder = relative[..^name.Length].TrimEnd('\\');
+                    string Beside(string fileName) => folder.Length == 0 ? fileName : folder + "\\" + fileName;
                     if (B(s, "IncludeDirectory") && folder.Length > 0)
-                        c.Files.Add(new PdqFile(file[..^(relative.Length - folder.Length)], folder, true));
+                        c.Stage(new PdqFile(file[..^(name.Length + 1)], folder, true), title);
                     else
-                        c.Files.Add(new PdqFile(file, relative, false));
+                    {
+                        if (B(s, "IncludeDirectory"))
+                            c.Warn(c.L["\"{0}\": the installer is in the top folder of the repository; only it is copied, not the whole repository.", title]);
+                        c.Stage(new PdqFile(file, relative, false), title);
+                    }
                     foreach (var extra in Files(s, c))
                     {
                         if (c.Relative(extra) is { } extraRelative)
-                            c.Files.Add(new PdqFile(extra, extraRelative, false));
+                            c.Stage(new PdqFile(extra, Beside(Context.FileName(extraRelative)), false), title);
                         else
                             c.Warn(c.L["\"{0}\": additional file {1} is outside the repository and not copied.", title, extra]);
                     }
@@ -286,14 +320,14 @@ public static class PdqImporter
         {
             if (relative is null)
                 return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target.TrimEnd('\\') + "\\" };
-            c.Files.Add(new PdqFile(source, relative, false));
+            c.Stage(new PdqFile(source, relative, false), title);
             return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target.TrimEnd('\\') + "\\" };
         }
         if (B(s, "CopyAllFiles") && B(s, "IncludeSubFolders"))
         {
             if (relative is null)
                 return new JobStep { Type = StepType.FileCopy, SourcePath = source, Destination = target };
-            c.Files.Add(new PdqFile(source, relative, true));
+            c.Stage(new PdqFile(source, relative, true), title);
             return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target };
         }
 
@@ -313,6 +347,10 @@ public static class PdqImporter
         switch (runAs)
         {
             case "LoggedOnUser": return StepRunAs.LoggedOnUser;
+            // Nicht gesetzt heißt in PDQ: Deploy-User, nicht System. Einmal je Paket melden, das betrifft fast jeden Schritt.
+            case null:
+                c.Warn(c.L["Ran as the deploy user in PDQ, here as System. Set credentials on the steps if needed."]);
+                return fallback;
             case "Admin" or "AdminOnDesktop":
                 c.Warn(c.L["\"{0}\": ran as the deploy user in PDQ, here as System. Set credentials on the step if needed.", title]);
                 return StepRunAs.System;
@@ -365,13 +403,19 @@ public static class PdqImporter
                 if (names.Any(n => n is "All" or ""))
                     break;
                 // shortcut: nur ein Versionsbereich; Client und Server teilen sich Versionsnummern und lassen sich nicht trennen.
+                // Der Bereich umfasst alle gewählten Systeme, Client wie Server. Obergrenze je Art das nächste nicht gewählte
+                // System über dem höchsten gewählten; die höhere der beiden, damit kein gewähltes System herausfällt.
                 var selected = OsVersions.Where(o => names.Contains(o.Name)).ToList();
-                var range = selected.Any(o => !o.Server) ? OsVersions.Where(o => !o.Server).ToList() : OsVersions.Where(o => o.Server).ToList();
-                var chosen = range.Where(o => names.Contains(o.Name)).ToList();
-                if (chosen.Count > 0)
+                if (selected.Count > 0)
                 {
-                    target.MinOsVersion = chosen[0].Version == "6.0" ? null : chosen[0].Version;
-                    target.BelowOsVersion = range.SkipWhile(o => o != chosen[^1]).Skip(1).Select(o => o.Version).FirstOrDefault();
+                    var lowest = selected.MinBy(o => Version.Parse(o.Version));
+                    target.MinOsVersion = lowest.Version == "6.0" ? null : lowest.Version;
+                    var bounds = selected.GroupBy(o => o.Server).Select(kind =>
+                    {
+                        var highest = kind.Max(o => Version.Parse(o.Version))!;
+                        return OsVersions.Where(o => o.Server == kind.Key && Version.Parse(o.Version) > highest).Select(o => Version.Parse(o.Version)).Min();
+                    }).ToList();
+                    target.BelowOsVersion = bounds.Any(b => b is null) ? null : bounds.Max()!.ToString();
                 }
                 c.Warn(c.L["\"{0}\": operating systems \"{1}\" taken over as a version range; client and server are not distinguished.", title, string.Join(", ", names)]);
                 break;

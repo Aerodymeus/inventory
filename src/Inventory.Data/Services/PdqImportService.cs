@@ -87,7 +87,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         foreach (var item in items.OrderBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
         {
             var name = item.Package.Name.Trim();
-            var duplicate = !seen.Add(name);
+            // Auch ein Name, den eine frühere Zeile als Ersatz ("Viewer (2)") bekommen hat, ist vergeben.
+            var duplicate = !seen.Add(name) || (!existing.ContainsKey(name) && taken.Contains(name));
             var row = new PdqImportRow { Item = item, Name = name, Existing = existing.GetValueOrDefault(name), DuplicateInImport = duplicate };
             if (row.HasConflict)
                 row.Name = UniqueName(name, taken);
@@ -220,6 +221,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         var byItem = rows.ToDictionary(r => r.Item);
         var done = new HashSet<PdqImportRow>();
         var errors = new List<string>();
+        var replacedTargets = new Dictionary<int, string>();
         int created = 0, replaced = 0, fromLibrary = 0, skipped = 0;
 
         async Task ImportRowAsync(PdqImportRow row, HashSet<PdqImportRow> path)
@@ -267,6 +269,12 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
 
                 if (row.HasConflict && row.Action == PdqConflict.Replace && row.Existing is not null)
                 {
+                    // Zwei Zeilen desselben Namens dürfen nicht nacheinander dasselbe Paket ersetzen; die zweite überschriebe die erste.
+                    if (!replacedTargets.TryAdd(row.Existing.Id, row.Item.Path))
+                    {
+                        errors.Add(L["{0}: {1} already replaces this package; rename or skip one of them.", row.Name, replacedTargets[row.Existing.Id]]);
+                        return;
+                    }
                     await packages.ReplaceAsync(row.Existing.Id, draft, ct);
                     ids[row.Item] = row.Existing.Id;
                     await CopyFilesAsync(row, row.Existing.Id, errors, ct);
@@ -281,7 +289,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 await CopyFilesAsync(row, newPackage.Id, errors, ct);
                 created++;
             }
-            catch (Exception e) when (e is InvalidOperationException or DbUpdateException or RemoteException or HttpRequestException or IOException)
+            // KeyNotFoundException: das Paket aus der Vorschau wurde inzwischen gelöscht.
+            catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or DbUpdateException or RemoteException or HttpRequestException or IOException)
             {
                 errors.Add($"{row.Name}: {e.Message}");
             }
@@ -292,8 +301,26 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         return new PdqImportResult(created, replaced, fromLibrary, skipped, errors);
     }
 
-    /// <summary>Der Server liest das PDQ-Repository mit seinem eigenen Konto; eine fehlende Datei wird gemeldet, der Rest kopiert.</summary>
+    /// <summary>
+    /// Der Server liest das PDQ-Repository mit seinem eigenen Konto; eine fehlende Datei wird gemeldet, der Rest kopiert.
+    /// Danach ist die Freigabe aufgehoben, wie beim Hochladen: wer während des Kopierens freigibt, gäbe sonst Dateien frei,
+    /// die er nicht gesehen hat.
+    /// </summary>
     private async Task CopyFilesAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
+    {
+        if (row.Item.Files.Count == 0)
+            return;
+        try
+        {
+            await CopyFilesCoreAsync(row, packageId, errors, ct);
+        }
+        finally
+        {
+            await packages.RevokeApprovalAsync(packageId, CancellationToken.None);
+        }
+    }
+
+    private async Task CopyFilesCoreAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
     {
         foreach (var file in row.Item.Files)
         {
@@ -301,7 +328,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             try
             {
                 var files = file.Directory
-                    ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Select(f => (Path: f, Relative: file.RelativePath + "\\" + Path.GetRelativePath(source, f).Replace('/', '\\')))
+                    ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Select(f => (Path: f, Relative: string.Join('\\', new[] { file.RelativePath, Path.GetRelativePath(source, f).Replace('/', '\\') }.Where(p => p.Length > 0))))
                     : [(Path: source, Relative: file.RelativePath)];
                 foreach (var (path, relative) in files)
                 {
@@ -309,7 +336,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     await packages.Repository.SaveAsync(packageId, relative, stream, ct);
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            // ArgumentException: der Paketordner lehnt einen Zielpfad ab; das betrifft nur diese Datei, nicht den ganzen Import.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 errors.Add(L["{0}: {1} could not be copied: {2}", row.Name, file.Source, e.Message]);
             }

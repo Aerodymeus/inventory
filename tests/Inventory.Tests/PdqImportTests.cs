@@ -441,6 +441,118 @@ public class PdqImportTests
         }
     }
 
+    private static string ThreeViewers() => """
+        <AdminArsenal.Export Code="PDQDeploy" Version="20.2.31.0"><Folder><Name>Packages</Name><Children type="list">
+        """ + string.Concat(new[] { (@"A\Viewer", "Viewer"), (@"B\Viewer (2)", "Viewer (2)"), (@"C\Viewer", "Viewer") }.Select(p => $"""
+          <Package><Name>{p.Item2}</Name><Path>Packages\{p.Item1}</Path><PackageDefinition name="Definition"><Conditions type="list" /><Steps type="list">
+            <CommandStep><Command>echo</Command><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>
+          </Steps></PackageDefinition></Package>
+        """)) + "</Children></Folder></AdminArsenal.Export>";
+
+    /// <summary>
+    /// Ersatznamen früherer Zeilen gelten als vergeben; zwei Zeilen ersetzen nie dasselbe Paket; ein inzwischen
+    /// gelöschtes Paket wird als Fehler gemeldet, statt den Import abzubrechen.
+    /// </summary>
+    [Fact]
+    public async Task Import_keeps_names_unique_and_reports_instead_of_aborting()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var import = new PdqImportService(db, packages, catalog);
+            var existing = await packages.SaveAsync(null, "Viewer", null, null);
+
+            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(ThreeViewers())), "p.xml", null);
+            Assert.Equal(["Viewer (2)", "Viewer (2) (2)", "Viewer (3)"], preview.Rows.Select(r => r.Name));
+            Assert.All(preview.Rows, r => Assert.True(r.HasConflict));
+            preview.Rows[0].Action = preview.Rows[2].Action = PdqConflict.Replace;
+
+            var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
+            Assert.Equal((1, 1), (result.Created, result.Replaced));
+            Assert.Contains(result.Errors, e => e.Contains("already replaces this package"));
+
+            preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(ThreeViewers())), "p.xml", null);
+            var stale = preview.Rows[0];
+            Assert.Equal(existing.Id, stale.Existing?.Id);
+            stale.Action = PdqConflict.Replace;
+            await packages.DeleteAsync(existing.Id);
+            result = await import.ImportAsync([stale], new AuditActor("admin"));
+            Assert.Single(result.Errors);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
+    private static PdqImportItem One(string steps, string conditions = "") =>
+        Assert.Single(PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes($"""
+            <AdminArsenal.Export Code="PDQDeploy" Version="20.2.31.0"><Folder><Name>Packages</Name><Children type="list">
+              <Package><Name>P</Name><Path>Packages\P</Path><PackageDefinition name="Definition"><Conditions type="list">{conditions}</Conditions>
+                <Steps type="list">{steps}</Steps></PackageDefinition></Package></Children></Folder></AdminArsenal.Export>
+            """)), L), Repository, L, copyToPackage: true));
+
+    private static string Install(string file, bool includeDirectory = false) =>
+        $"""<InstallStep><FileName>{file}</FileName><MsiOperation>Install</MsiOperation><IncludeDirectory value="{(includeDirectory ? "true" : "false")}" /><Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>I</Title><TypeName>Install</TypeName><IsEnabled value="true" /></InstallStep>""";
+
+    /// <summary>Der Ordner wird an "\" erkannt, auch wenn der Server unter Linux läuft.</summary>
+    [Fact]
+    public void Include_entire_directory_copies_the_installer_folder()
+    {
+        var item = One(Install(@"$(Repository)\Tools\Viewer\setup.exe", includeDirectory: true));
+        Assert.Equal(new PdqFile(Repository + @"\Tools\Viewer", @"Tools\Viewer", true), Assert.Single(item.Files));
+        Assert.Equal(@"Tools\Viewer\setup.exe", item.Package.Steps[0].Definition.File);
+    }
+
+    /// <summary>Wie bei PDQ liegen Zusatzdateien neben dem Installer, wo der Runner ihn startet.</summary>
+    [Fact]
+    public void Additional_files_are_placed_beside_the_installer()
+    {
+        var install = Install(@"$(Repository)\Viewer\viewer.msi").Replace("<MsiOperation>", @"<Files>$(Repository)\Common\settings.mst</Files><MsiOperation>");
+        Assert.Equal([@"Viewer\viewer.msi", @"Viewer\settings.mst"], One(install).Files.Select(f => f.RelativePath));
+    }
+
+    [Fact]
+    public void Include_entire_directory_at_the_repository_top_copies_only_the_installer_and_warns()
+    {
+        var item = One(Install(@"$(Repository)\setup.exe", includeDirectory: true));
+        Assert.Equal(new PdqFile(Repository + @"\setup.exe", "setup.exe", false), Assert.Single(item.Files));
+        Assert.Contains(item.Warnings, w => w.Contains("top folder of the repository"));
+    }
+
+    [Theory]
+    [InlineData(@"$(Repository)\..\pwned.msi")]
+    [InlineData(@"$(Repository)\Viewer\..\..\pwned.msi")]
+    [InlineData(@"$(Repository)\C:\pwned.msi")]
+    public void Paths_leaving_the_repository_are_not_copied(string file)
+    {
+        var item = One(Install(file));
+        Assert.Empty(item.Files);
+        Assert.Equal(StepType.Command, item.Package.Steps[0].Definition.Type);
+    }
+
+    [Theory]
+    [InlineData("Windows7, Server2019", "6.1", "10.0.20348")]
+    [InlineData("Windows10", "10.0", "10.0.22000")]
+    [InlineData("Windows10, Server2016", "10.0", "10.0.22000")]
+    [InlineData("Server2019, Windows11", "10.0.17763", null)]
+    public void Os_range_covers_every_selected_system(string versions, string min, string? below)
+    {
+        var item = One(Install(@"$(Repository)\a.msi"), $"<PackageStepCondition><Architecture>Both</Architecture><Version>{versions}</Version><TypeName>OperatingSystem</TypeName></PackageStepCondition>");
+        var conditions = item.Package.Steps[0].Definition.Conditions!;
+        Assert.Equal((min, below), (conditions.MinOsVersion, conditions.BelowOsVersion));
+    }
+
+    [Fact]
+    public void Unset_run_as_warns_once_that_pdq_used_the_deploy_user()
+    {
+        var item = One(Install(@"$(Repository)\a.msi") + Install(@"$(Repository)\b.msi"));
+        Assert.Single(item.Warnings, w => w.StartsWith("Ran as the deploy user in PDQ"));
+    }
+
     /// <summary>Baut die Tabellen der PDQ-Datenbank (nur die gelesenen Spalten) aus dem Export nach.</summary>
     private static void BuildDatabase(string path, List<XElement> packages)
     {

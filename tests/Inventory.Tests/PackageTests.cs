@@ -733,7 +733,8 @@ public sealed class PackageTests : IDisposable
 
         Assert.True(await _packages.UndoReplaceAsync(package.Id));
         var restored = (await _packages.GetAsync(package.Id))!;
-        Assert.Equal(("1.0", "alt", null, "admin"), (restored.Version, restored.Description, restored.Folder, restored.ApprovedBy));
+        // Ohne Freigabe: die Dateien sind nicht Teil der Kopie und können sich geändert haben.
+        Assert.Equal(("1.0", "alt", null, null), (restored.Version, restored.Description, restored.Folder, restored.ApprovedBy));
         Assert.Equal(["alt"], restored.Steps.Select(s => s.Definition.Name));
         Assert.Equal([other.Id], restored.Dependencies.Select(d => d.RequiredPackageId));
         Assert.Null(restored.ReplacedDefinition);
@@ -744,5 +745,24 @@ public sealed class PackageTests : IDisposable
         await _packages.ApproveAsync(package.Id, "admin");
         Assert.Null((await _packages.GetAsync(package.Id))!.ReplacedDefinition);
         Assert.False(await _packages.UndoReplaceAsync(package.Id));
+    }
+
+    [Fact]
+    public async Task Replacing_takes_the_new_detection_and_undo_refuses_a_cycle()
+    {
+        var b = await _packages.SaveAsync(null, "B", null, null);
+        await _packages.SaveStepAsync(b.Id, null, Command("b"), null);
+        var a = await _packages.SaveAsync(null, "A", null, null);
+        await _packages.SaveStepAsync(a.Id, null, Command("B"), b.Id);
+        await _packages.SaveDetectionAsync(a.Id, new StepConditions { FileExists = @"C:lt.exe" }, verifyAfterInstall: true);
+
+        await _packages.ReplaceAsync(a.Id, new Package { Name = "A", Steps = [new PackageStep { Definition = Command("neu") }] });
+        var replaced = (await _packages.GetAsync(a.Id))!;
+        Assert.Equal((null, false), (replaced.Detection, replaced.VerifyAfterInstall));
+
+        // Nach dem Ersetzen bettet B nun A ein; der alte Stand von A (mit B) ergäbe A → B → A.
+        await _packages.SaveStepAsync(b.Id, null, Command("A"), a.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.UndoReplaceAsync(a.Id));
+        Assert.Equal(["neu"], (await _packages.GetAsync(a.Id))!.Steps.Select(s => s.Definition.Name));
     }
 }

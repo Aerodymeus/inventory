@@ -71,7 +71,8 @@
                     <MudTextField @bind-Value="_repository" Label="$(Repository)" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="\\server\Repository"
                                   HelperText="@L["UNC path of the PDQ repository; installers are started from there. The computer accounts need read access."]" />
                 }
-                @if (_fromServer || (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository))))
+                @* Kopieren liest Pfade aus der Datei mit dem Konto des Servers: nur für Administratoren. *@
+                @if (_mayUseCredentials && (_fromServer || (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository)))))
                 {
                     <MudCheckBox @bind-Value="_copyFiles" Label="@L["Copy installers into the package repository"]" Dense="true" />
                     <MudText Typo="Typo.caption" Class="mt-n2">
@@ -199,6 +200,8 @@
 @code {
     // Eine Datenbank-Kopie ist mit Verlauf leicht einige hundert MB groß.
     private const long MaxFileBytes = 1L << 30;
+    // Der XML-Export wird ganz im Speicher gelesen (XDocument); 387 Pakete sind wenige MB.
+    private const long MaxXmlBytes = 64L << 20;
 
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
 
@@ -265,7 +268,7 @@
                 try
                 {
                     await using var stream = File.OpenRead(fetched.Path);
-                    _preview = await Import.ReadAsync(stream, fetched.FileName, null, _copyFiles);
+                    _preview = await Import.ReadAsync(stream, fetched.FileName, null, _copyFiles && _mayUseCredentials);
                 }
                 finally
                 {
@@ -275,9 +278,13 @@
             else
             {
                 _backupUtc = null;
-                await using var stream = _file!.OpenReadStream(MaxFileBytes);
-                _preview = await Import.ReadAsync(stream, _file.Name, _repository, _copyFiles);
+                await using var stream = _file!.OpenReadStream(IsDatabase ? MaxFileBytes : MaxXmlBytes);
+                _preview = await Import.ReadAsync(stream, _file.Name, _repository, _copyFiles && _mayUseCredentials);
             }
+            // Ohne Administratorrechte bleibt der Vorschlag sichtbar, übernommen wird aber das PDQ-Paket (nicht freigegeben).
+            if (!_mayUseCredentials)
+                foreach (var row in _preview.Rows)
+                    row.UseCatalog = false;
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or Inventory.Core.Abstractions.RemoteException
                                       or System.Xml.XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -356,6 +363,11 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
+        // Pakete aus der Bibliothek kommen freigegeben, kopierte Dateien liest der Server mit seinem Konto: beides wie die
+        // Paketbibliothek selbst nur für Administratoren.
+        var selected = _preview!.Rows.Where(r => r.Selected).ToList();
+        if ((selected.Any(r => r.UseCatalog && r.CatalogMatch is not null) || selected.Any(r => r.Item.Files.Count > 0)) && !await Access.DemandAdminAsync())
+            return;
         _busy = true;
         _error = null;
         try
@@ -373,7 +385,8 @@
     private void SetAllConflicts(PdqConflict? action)
     {
         foreach (var row in _preview!.Rows.Where(r => r.HasConflict))
-            row.Action = action == PdqConflict.Replace && row.Existing is null ? PdqConflict.Rename : action ?? row.Action;
+            // Pakete aus der Bibliothek lassen sich nicht ersetzen, wie in der Auswahl je Zeile.
+            row.Action = action == PdqConflict.Replace && row.Existing is not { CatalogId: null } ? PdqConflict.Rename : action ?? row.Action;
     }
 
     private IEnumerable<PdqImportRow> Below(string folder) =>
@@ -429,7 +442,7 @@
                         }
                         @if (row.CatalogMatch is { } match)
                         {
-                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Label="@L["Use \"{0}\" from the package library", match.Name]" />
+                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Disabled="!_mayUseCredentials" Label="@L["Use \"{0}\" from the package library", match.Name]" />
                         }
                         else if (row.Item.Library)
                         {

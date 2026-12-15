@@ -12062,4 +12062,22 @@
   <data name="1 step" xml:space="preserve">
     <value>1 Schritt</value>
   </data>
+  <data name="&quot;{0}&quot;: {1} has the same name as a file of another step and is not copied." xml:space="preserve">
+    <value>„{0}“: {1} heißt wie eine Datei eines anderen Schritts und wird nicht kopiert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: the installer is in the top folder of the repository; only it is copied, not the whole repository." xml:space="preserve">
+    <value>„{0}“: Der Installer liegt im obersten Ordner des Repositorys; kopiert wird nur er, nicht das ganze Repository.</value>
+  </data>
+  <data name="Ran as the deploy user in PDQ, here as System. Set credentials on the steps if needed." xml:space="preserve">
+    <value>Lief in PDQ als Deploy-User, hier als System. Bei Bedarf Zugangsdaten an den Schritten hinterlegen.</value>
+  </data>
+  <data name="The previous version cannot be restored: the package would then contain itself." xml:space="preserve">
+    <value>Der vorige Stand lässt sich nicht wiederherstellen: Das Paket würde sich dann selbst enthalten.</value>
+  </data>
+  <data name="{0}: {1} already replaces this package; rename or skip one of them." xml:space="preserve">
+    <value>{0}: {1} ersetzt dieses Paket bereits; eines der beiden umbenennen oder überspringen.</value>
+  </data>
+  <data name="&quot;{0}&quot;: conditions and error handling of the nested package step are not applied; its steps run with their own." xml:space="preserve">
+    <value>„{0}“: Bedingungen und Fehlerbehandlung des Schritts mit dem eingebetteten Paket gelten nicht; dessen Schritte laufen mit ihren eigenen.</value>
+  </data>
 </root>

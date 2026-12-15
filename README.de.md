@@ -1193,15 +1193,15 @@ Vor dem Import:
   gefunden*, *nicht installiert* und *nicht prüfbar* einschränken. Pakete, die nur Skripte ausführen oder etwas
   deinstallieren, sind nicht prüfbar.
 - **Paketbibliothek:** Für Pakete aus der PDQ-Bibliothek schlägt die Vorschau ein Paket aus der
-  [Paketbibliothek](#paketbibliothek) mit demselben Programmnamen vor; es wird dann von dort angelegt. Der Vorschlag lässt
+  [Paketbibliothek](#paketbibliothek) mit demselben Programmnamen vor; es wird dann von dort angelegt und ist wie jedes Bibliothekspaket freigegeben, deshalb nur für Administratoren. Der Vorschlag lässt
   sich abwählen, dann wird das PDQ-Paket übernommen.
-- **Installer in das Paket-Repository kopieren:** kopiert `.msi`, `.msp`, `.msu`, `.exe`, `.bat`, `.cmd` und `.ps1`
+- **Installer in das Paket-Repository kopieren** (nur Administratoren): kopiert `.msi`, `.msp`, `.msu`, `.exe`, `.bat`, `.cmd` und `.ps1`
   samt Zusatzdateien ins Paket; bei *Include Entire Directory* den ganzen Ordner. Der Server liest dafür mit
   seinem eigenen Konto, das Leserechte auf der Freigabe braucht. Ohne diese Option starten die Zielrechner den Installer
   direkt von der Freigabe; dann brauchen die Computerkonten Leserechte.
 - **Namenskonflikte:** je Paket *Umbenennen* (Vorschlag „Name (2)“), *Ersetzen* oder *Überspringen*, oder über *Bei
   Namenskonflikten für alle*. Ersetzen behält Id, Zeitpläne und Verweise des bestehenden Pakets; bis zur nächsten
-  Freigabe holt *Vorigen Stand wiederherstellen* den alten Stand zurück. Pakete aus der Paketbibliothek werden nicht
+  Freigabe holt *Vorigen Stand wiederherstellen* den alten Stand zurück, aber ohne Freigabe. Pakete aus der Paketbibliothek werden nicht
   ersetzt.
 
 Importierte Pakete sind nicht freigegeben – vor dem Verteilen prüfen und freigeben. Nicht übernommen werden Ziellisten,

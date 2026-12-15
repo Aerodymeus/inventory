@@ -1139,15 +1139,15 @@ Before importing:
   *PDQ Inventory database*). Under *Import these packages:* the selection can then be limited to *found on computers*,
   *not installed* and *cannot be checked*. Packages that only run scripts or uninstall something cannot be checked.
 - **Package library:** for packages from the PDQ library the preview suggests a package from the
-  [package library](#package-library) with the same program name; it is then created from there. Untick the suggestion
+  [package library](#package-library) with the same program name; it is then created from there, approved like any library package, so only administrators can use it. Untick the suggestion
   to take over the PDQ package instead.
-- **Copy installers into the package repository:** copies `.msi`, `.msp`, `.msu`, `.exe`, `.bat`, `.cmd` and `.ps1`
+- **Copy installers into the package repository** (administrators only): copies `.msi`, `.msp`, `.msu`, `.exe`, `.bat`, `.cmd` and `.ps1`
   with their additional files into the package; with *Include Entire Directory* the whole folder. The server reads them
   with its own account, which needs read access to the share. Without this option the target computers start the
   installer straight from the share; then the computer accounts need read access.
 - **Name conflicts:** per package *Rename* (suggests "Name (2)"), *Replace* or *Skip*, or via *On name conflicts for
   all*. Replacing keeps the existing package's id, schedules and references; until the next approval *Restore previous
-  version* brings back the old state. Packages from the package library are not replaced.
+  version* brings back the old state, but not approved. Packages from the package library are not replaced.
 
 Imported packages are not approved – review and approve them before deploying. Target lists, schedules, history and
 credentials are not taken over. Where Inventory cannot express a PDQ setting, the preview warns and takes the closest

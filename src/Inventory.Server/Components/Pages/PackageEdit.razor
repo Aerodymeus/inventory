@@ -435,8 +435,16 @@
         if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded.", _package!.Name],
                 yesText: L["Restore"], cancelText: L["Cancel"]) != true)
             return;
-        if (await PackageService.UndoReplaceAsync(Id))
-            await Audit.LogAsync(L["Package import undone"], _package.Name);
+        try
+        {
+            if (await PackageService.UndoReplaceAsync(Id))
+                await Audit.LogAsync(L["Package import undone"], _package.Name);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            return;
+        }
         // Neu laden, damit auch die Eingabefelder den alten Stand zeigen.
         Navigation.NavigateTo($"packages/{Id}", forceLoad: true);
     }

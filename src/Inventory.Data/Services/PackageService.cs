@@ -194,9 +194,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     private sealed record SnapshotStep(int? NestedPackageId, JobStep Definition);
 
     /// <summary>
-    /// Ersetzt Version, Beschreibung, Ordner und Schritte durch die von <paramref name="draft"/> (Import). Der vorige Stand
-    /// bleibt als Schattenkopie, bis das Paket wieder freigegeben ist; eine ältere Kopie bleibt dabei stehen, denn sie ist
-    /// der zuletzt freigegebene Stand. Name, Dateien und Voraussetzungen bleiben.
+    /// Ersetzt Version, Beschreibung, Ordner, Schritte und Erkennung durch die von <paramref name="draft"/> (Import). Der vorige
+    /// Stand bleibt als Schattenkopie, bis das Paket wieder freigegeben ist; eine ältere Kopie bleibt dabei stehen, denn sie
+    /// ist der zuletzt freigegebene Stand. Name, Dateien und Voraussetzungen bleiben. Die alte Erkennung bliebe sonst aktiv
+    /// und ließe den Runner die neuen Schritte überspringen, wo die alte Version installiert ist.
     /// </summary>
     public async Task ReplaceAsync(int id, Package draft, CancellationToken ct = default)
     {
@@ -223,6 +224,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             package.Folder = NormalizeFolder(draft.Folder);
             db.PackageSteps.RemoveRange(package.Steps);
             package.Steps = [.. draft.Steps.Select((s, i) => new PackageStep { Order = i + 1, NestedPackageId = s.NestedPackageId, Definition = s.Definition })];
+            package.Detection = draft.Detection;
+            package.VerifyAfterInstall = draft.VerifyAfterInstall;
             package.ModifiedUtc = DateTime.UtcNow;
             package.ApprovedBy = null;
             package.ApprovedUtc = null;
@@ -234,8 +237,13 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         }
     }
 
-    /// <summary>Stellt den Stand vor dem Ersetzen samt Freigabe wieder her. Inzwischen gelöschte eingebettete oder vorausgesetzte Pakete entfallen.</summary>
+    /// <summary>
+    /// Stellt den Stand vor dem Ersetzen wieder her, ohne Freigabe: Die Dateien des Pakets sind nicht Teil der Kopie und
+    /// können sich seitdem geändert haben (der Import kopiert Installer hinein). Inzwischen gelöschte eingebettete oder
+    /// vorausgesetzte Pakete entfallen; würde das Paket sich damit selbst enthalten, wird nichts geändert.
+    /// </summary>
     /// <returns>false, wenn es keine Schattenkopie gibt.</returns>
+    /// <exception cref="InvalidOperationException">Der alte Stand ergäbe einen Kreis.</exception>
     public async Task<bool> UndoReplaceAsync(int id, CancellationToken ct = default)
     {
         await GraphLock.WaitAsync(ct);
@@ -247,6 +255,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             if (package.ReplacedDefinition is null || JsonSerializer.Deserialize<Snapshot>(package.ReplacedDefinition) is not { } old)
                 return false;
             var existing = await db.Packages.Select(p => p.Id).ToHashSetAsync(ct);
+            // Seit dem Ersetzen kann ein anderes Paket dieses eingebettet haben; dieselbe Prüfung wie beim Bearbeiten.
+            foreach (var target in old.Steps.Select(s => s.NestedPackageId).OfType<int>().Concat(old.Dependencies).Where(existing.Contains).Distinct())
+                if (await ContainsAsync(db, target, id, MaxNestingDepth, ct))
+                    throw new InvalidOperationException(L["The previous version cannot be restored: the package would then contain itself."]);
 
             package.Version = old.Version;
             package.Description = old.Description;
@@ -261,10 +273,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             package.AskUser = old.AskUser;
             package.MaxDeferrals = old.MaxDeferrals;
             package.DeferMinutes = old.DeferMinutes;
-            // Fehlt etwas, ist es nicht mehr der freigegebene Stand.
-            var complete = package.Steps.Count == old.Steps.Count && package.Dependencies.Count == old.Dependencies.Count;
-            package.ApprovedBy = complete ? old.ApprovedBy : null;
-            package.ApprovedUtc = complete ? old.ApprovedUtc : null;
+            package.ApprovedBy = null;
+            package.ApprovedUtc = null;
             package.ReplacedDefinition = null;
             package.ReplacedUtc = null;
             package.ModifiedUtc = DateTime.UtcNow;

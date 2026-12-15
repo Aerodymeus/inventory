@@ -19,7 +19,7 @@ Die Testdatenbank ohne Pakete liegt als Sicherung unter `~/.local/share/Inventor
 - [ ] Bricht ein Schritt beim Anlegen ab, bleibt das Paket mit den Schritten davor bestehen; der Fehler steht im Ergebnis.
 - [ ] Paketliste: Ordnerspalte, Umschalten Liste/Baum, Ansicht und zugeklappte Ordner bleiben nach Neuladen erhalten.
 - [ ] Paketseite: Feld „Ordner“ speichern (Ebenen mit `\`, `/` wird umgewandelt).
-- [ ] Ersetzen und „Vorigen Stand wiederherstellen“: alter Stand samt Freigabe zurück; nach erneuter Freigabe verschwindet die Möglichkeit.
+- [ ] Ersetzen und „Vorigen Stand wiederherstellen“: alter Stand zurück, aber nicht freigegeben; nach erneuter Freigabe verschwindet die Möglichkeit.
 - [ ] Die 2 Pakete, die sich zwischen XML-Export und Datenbank unterscheiden (älterer Export?).
 - [x] „Welche Pakete sind noch installiert?“ mit dem XML-Export und PDQ Inventory (hochgeladen, verkleinert): 675 Rechner, 91 Pakete installiert, 133 nicht installiert, 163 nicht prüfbar; „Nur installierte Pakete auswählen“ lässt 264 von 387 ausgewählt (eingebettete Pakete bleiben). Geprüft 2026-12-09.
   - Unscharf, im Tooltip sichtbar: „Winget“ ← „Winget-AutoUpdate“, „Microsoft .NET Framework 4.8“ ← „.NET Framework 4.5.1 SDK“, SAP-GUI-Pakete zählen alle SAP-GUI-Versionen.

@@ -149,10 +149,14 @@ public class PdqUploadSecurityTests
             var outside = Path.Combine(pdqRepo, "..", "pwned.msi");
             await File.WriteAllTextAsync(outside, "payload");
             var xml = $"""
-                <AdminArsenal.Export Code="PDQDeploy">
-                  <Package><Name>Evil</Name><PackageVersions><PackageVersion><Steps><Step Type="Install">
-                    <Title>Evil</Title><FileName>{pdqRepo}\..\pwned.msi</FileName>
-                  </Step></Steps></PackageVersion></PackageVersions></Package>
+                <AdminArsenal.Export Code="PDQDeploy" Version="20.2.31.0">
+                  <Folder><Name>Packages</Name><Children type="list">
+                    <Package><Name>Evil</Name><Path>Packages\Evil</Path>
+                      <PackageDefinition name="Definition"><Conditions type="list" /><Steps type="list">
+                        <InstallStep><FileName>$(Repository)\..\pwned.msi</FileName><Files>$(Repository)\..\pwned.mst</Files><MsiOperation>Install</MsiOperation>
+                          <Conditions type="list" /><ErrorMode>StopDeploymentFail</ErrorMode><Title>Evil</Title><TypeName>Install</TypeName><IsEnabled value="true" /></InstallStep>
+                      </Steps></PackageDefinition></Package>
+                  </Children></Folder>
                 </AdminArsenal.Export>
                 """;
             var packages = new PackageService(db, new PackageRepository(repoDir));
@@ -161,8 +165,11 @@ public class PdqUploadSecurityTests
             var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "evil.xml", pdqRepo, copyFiles: true);
 
             var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
+            // Der Schritt muss tatsächlich gelesen worden sein, sonst prüft der Test nichts.
+            Assert.Single(Assert.Single(preview.Rows).Item.Package.Steps);
+            Assert.Empty(preview.Rows[0].Item.Files);
             var id = (await packages.ListAsync()).Single().Id;
-            Assert.All(packages.Repository.List(id).Select(f => f.RelativePath), p => Assert.DoesNotContain("..", p, StringComparison.Ordinal));
+            Assert.Empty(packages.Repository.List(id));
             Assert.False(File.Exists(Path.Combine(repoDir, "pwned.msi")), "Datei außerhalb des Paketordners angelegt");
             Assert.NotNull(result);
         }
