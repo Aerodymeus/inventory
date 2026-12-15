@@ -103,6 +103,7 @@ Stand Schritt 1 (`PdqImporter` in `Inventory.Core/Pdq`, `PdqDatabaseReader` in `
 - Der Datenbank-Leser baut aus den Tabellen denselben XML-Aufbau wie der Export; die Spaltennamen entsprechen den Elementnamen. Ein Zwischenmodell entfällt.
 - Der Install-Schritt des Runners kann nur Dateien aus dem Paket starten. Deshalb werden PDQ-Installationen zu `Command`-Schritten, die den Installer direkt von der Freigabe starten (msiexec/wusa/reg import/cscript … je Endung). Das Computerkonto braucht Leserechte auf der Freigabe.
 - `Files` kopiert der Schritt vorher selbst ins Arbeitsverzeichnis.
+- Ins Paket kopierte Installer starten in ihrem eigenen Ordner (`StartInFileFolder`, nur für importierte Schritte gesetzt); liegt eine Zusatzdatei außerhalb des Repositorys, bleibt der ganze Schritt auf der Freigabe. Mit *Include Entire Directory* startet ein Schritt von der Freigabe per `pushd` im Ordner des Installers.
 - Mehrzeilige Befehle (54 von 164) laufen in PDQ als Batchdatei; `cmd /c` nimmt nur eine Zeile. Sie werden zu PowerShell-Schritten, die eine temporäre `.cmd` schreiben und ausführen.
 - Geprüft mit dem echten Export und der Datenbank: beide liefern dieselben 387 Pakete mit 849 Schritten (die Datenbank zusätzlich 1 privates Paket).
 

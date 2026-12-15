@@ -16,14 +16,35 @@ public static class PdqDatabaseReader
 
     public sealed record Result(List<XElement> Packages, string? Repository, string? Warning);
 
+    /// <summary>Höchstzahl Zeilen je Abfrage; eine echte Datenbank hat weit weniger, eine präparierte Datei endet hier.</summary>
+    internal const int MaxRows = 2_000_000;
+
+    /// <summary>
+    /// Nur gewöhnliche Tabellen lesen: Eine hochgeladene Datei könnte unter diesem Namen eine (rekursive) Sicht oder eine
+    /// virtuelle Tabelle anlegen, die SQLite auch bei schreibgeschütztem Zugriff ausführt.
+    /// </summary>
+    internal static void RequireTables(SqliteConnection db, string invalid, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $name";
+            command.Parameters.AddWithValue("$name", name);
+            if (command.ExecuteScalar() is not string sql || sql.TrimStart().StartsWith("CREATE VIRTUAL", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(invalid);
+        }
+    }
+
     public static Result Read(string path, IStringLocalizer L)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
         db.Open();
 
+        string invalid = L["Not a PDQ Deploy database."];
         string? version;
         try
         {
+            RequireTables(db, invalid, "DatabaseInfo", "SystemVariables", "PackageDefinitions", "PackageSteps", "PackageStepConditions", "Packages");
             version = Scalar(db, "SELECT Version FROM DatabaseInfo LIMIT 1");
         }
         catch (SqliteException)
@@ -35,16 +56,22 @@ public static class PdqDatabaseReader
             : L["PDQ Deploy database version {0}; tested is {1}. Please check the preview closely.", version ?? "?", TestedVersion].Value;
         var repository = Scalar(db, "SELECT Value FROM SystemVariables WHERE Name = 'Repository'");
 
-        var definitions = Rows(db, "SELECT * FROM PackageDefinitions").ToDictionary(r => Id(r, "PackageDefinitionId"));
+        var definitions = ById(Rows(db, "SELECT * FROM PackageDefinitions"), "PackageDefinitionId", invalid);
         var steps = Rows(db, "SELECT * FROM PackageSteps ORDER BY PackageDefinitionId, Sequence").ToList();
         var details = new Dictionary<string, Dictionary<long, XElement>>();
         foreach (var type in steps.Select(s => Text(s, "StepType")).Distinct())
-            details[type] = Rows(db, $"SELECT * FROM \"{Sanitize(type)}Steps\"").ToDictionary(r => Id(r, "PackageStepId"));
+        {
+            RequireTables(db, invalid, Sanitize(type) + "Steps");
+            details[type] = ById(Rows(db, $"SELECT * FROM \"{Sanitize(type)}Steps\""), "PackageStepId", invalid);
+        }
 
         var conditions = Rows(db, "SELECT * FROM PackageStepConditions ORDER BY Sequence").ToList();
         var conditionDetails = new Dictionary<string, Dictionary<long, XElement>>();
         foreach (var type in conditions.Select(c => Text(c, "TypeName")).Distinct())
-            conditionDetails[type] = Rows(db, $"SELECT * FROM \"PackageStepCondition{Sanitize(type)}\"").ToDictionary(r => Id(r, "PackageStepConditionId"));
+        {
+            RequireTables(db, invalid, "PackageStepCondition" + Sanitize(type));
+            conditionDetails[type] = ById(Rows(db, $"SELECT * FROM \"PackageStepCondition{Sanitize(type)}\""), "PackageStepConditionId", invalid);
+        }
         XElement ConditionList(IEnumerable<XElement> rows) => new("Conditions", rows.Select(c =>
         {
             var type = Text(c, "TypeName");
@@ -104,8 +131,10 @@ public static class PdqDatabaseReader
         using var command = db.CreateCommand();
         command.CommandText = sql;
         using var reader = command.ExecuteReader();
-        while (reader.Read())
+        for (var count = 0; reader.Read(); count++)
         {
+            if (count == MaxRows)
+                throw new InvalidDataException($"More than {MaxRows} rows in one table.");
             var row = new XElement("Row");
             for (var i = 0; i < reader.FieldCount; i++)
                 row.Add(reader.IsDBNull(i)
@@ -116,6 +145,16 @@ public static class PdqDatabaseReader
     }
 
     private static string Text(XElement row, string name) => row.Element(name) is { } e && e.Attribute("value") is null ? e.Value : "";
+
+    /// <summary>Doppelte IDs gibt es nur in einer kaputten oder präparierten Datei.</summary>
+    private static Dictionary<long, XElement> ById(IEnumerable<XElement> rows, string key, string invalid)
+    {
+        var map = new Dictionary<long, XElement>();
+        foreach (var row in rows)
+            if (!map.TryAdd(Id(row, key), row))
+                throw new InvalidDataException(invalid);
+        return map;
+    }
 
     private static long Id(XElement row, string name) => long.TryParse(Text(row, name), out var id) ? id : 0;
 }

@@ -65,7 +65,10 @@ public static class PdqImporter
 
     private static void Resolve(List<PdqImportItem> items, IStringLocalizer L)
     {
-        var byId = items.Where(i => i.PdqId is not null).ToDictionary(i => i.PdqId!.Value);
+        var byId = new Dictionary<long, PdqImportItem>();
+        foreach (var item in items.Where(i => i.PdqId is not null))
+            if (!byId.TryAdd(item.PdqId!.Value, item))
+                throw new InvalidDataException(L["Package ID {0} appears more than once.", item.PdqId!.Value]);
         var byPath = items.GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
         foreach (var item in items)
             foreach (var nested in item.Nested)
@@ -84,7 +87,7 @@ public static class PdqImporter
     private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L, bool copyToPackage)
     {
         var path = V(p, "Path") ?? V(p, "Name") ?? "";
-        var segments = path.Split('\\');
+        var segments = path.Split('\\', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var definition = p.Element("PackageDefinition") ?? new XElement("PackageDefinition");
         var item = new PdqImportItem
         {
@@ -94,7 +97,7 @@ public static class PdqImporter
             Library = V(p, "LibraryPackageId") is not null,
             Package = new Package
             {
-                Name = V(p, "Name") ?? segments[^1],
+                Name = V(p, "Name") ?? (segments.Length > 0 ? segments[^1] : ""),
                 Version = V(p, "Version"),
                 Description = V(p, "Description"),
             },
@@ -102,6 +105,10 @@ public static class PdqImporter
         var context = new Context(L, item.Warnings, item.Files, copyToPackage, repository, V(definition, "RunAs"),
             B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null);
         var packageConditions = definition.Element("Conditions")?.Elements("PackageStepCondition").ToList() ?? [];
+        // Datei und Registry können sich durch die eigenen Schritte ändern; PDQ prüft sie nur einmal zu Beginn.
+        if (packageConditions.Any(pc => (V(pc, "TypeName") == "Registry" && V(pc, "ConditionMode") is not ("None" or null))
+                                        || (V(pc, "TypeName") == "File" && V(pc, "FileConditionMode") is not ("None" or null))))
+            item.Warnings.Add(L["Package conditions on files or the registry are checked before every step, not once at the start; a step that changes them skips the following steps."]);
 
         var steps = definition.Element("Steps")?.Elements() ?? [];
         // PDQ führt Nachschritte zuletzt aus, auch nach einem Fehler; hier stehen sie nur am Ende.
@@ -119,6 +126,8 @@ public static class PdqImporter
                 continue;
             step.Name = title;
             step.RunAs = RunAs(V(s, "RunAs") ?? context.RunAs, title, context, step.RunAs);
+            if (step.Type == StepType.FileCopy && step.RunAs == StepRunAs.LoggedOnUser)
+                context.Warn(L["\"{0}\": file copies run as System; user paths such as %APPDATA% point to the System profile.", title]);
             if (context.TimeoutSeconds is { } timeout)
                 step.TimeoutSeconds = timeout;
             switch (V(s, "ErrorMode"))
@@ -210,9 +219,16 @@ public static class PdqImporter
                 var command = c.Expand(V(s, "CustomCommandLine"));
                 var file = c.Expand(V(s, "FileName"));
                 // Diese Endungen startet der Install-Schritt des Runners selbst; die übrigen laufen weiter von der Freigabe.
+                var extrasOutside = Files(s, c).Where(f => c.Relative(f) is null).ToList();
                 if (command.Length == 0 && V(s, "MsiOperation") != "Uninstall" && c.Relative(file) is { } relative
                     && System.IO.Path.GetExtension(file).ToLowerInvariant() is ".msi" or ".msp" or ".msu" or ".exe" or ".bat" or ".cmd" or ".ps1")
                 {
+                    // Eine Zusatzdatei außerhalb des Repositorys erreicht den Paketordner nicht; dann bleibt alles auf der Freigabe.
+                    if (extrasOutside.Count > 0)
+                    {
+                        c.Warn(c.L["\"{0}\": additional file {1} is outside the repository; the step runs from the share.", title, extrasOutside[0]]);
+                        goto share;
+                    }
                     // Der Runner startet den Installer in seinem Ordner; Zusatzdateien legt PDQ daneben, hier genauso.
                     var name = Context.FileName(relative);
                     var folder = relative[..^name.Length].TrimEnd('\\');
@@ -226,19 +242,21 @@ public static class PdqImporter
                         c.Stage(new PdqFile(file, relative, false), title);
                     }
                     foreach (var extra in Files(s, c))
-                    {
-                        if (c.Relative(extra) is { } extraRelative)
-                            c.Stage(new PdqFile(extra, Beside(Context.FileName(extraRelative)), false), title);
-                        else
-                            c.Warn(c.L["\"{0}\": additional file {1} is outside the repository and not copied.", title, extra]);
-                    }
-                    return new JobStep { Type = StepType.Install, File = relative, Arguments = c.Expand(V(s, "Parameters")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                        c.Stage(new PdqFile(extra, Beside(Context.FileName(c.Relative(extra)!)), false), title);
+                    return new JobStep { Type = StepType.Install, File = relative, StartInFileFolder = true, Arguments = c.Expand(V(s, "Parameters")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
                 }
                 if (c.CopyToPackage && file.Length > 0 && c.Relative(file) is not null)
                     c.Warn(c.L["\"{0}\": still started from the share; this kind of installer is not copied.", title]);
+                share:
                 if (command.Length == 0)
-                    command = InstallCommand(c.Expand(V(s, "FileName")), c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
-                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + command, SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                    command = InstallCommand(file, c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
+                // PDQ startet mit "Include Entire Directory" im Ordner des Installers; pushd erreicht das auch auf der Freigabe.
+                var cut = file.Replace('/', '\\').LastIndexOf('\\');
+                var folderOnShare = B(s, "IncludeDirectory") && cut > 0 ? file[..cut] : null;
+                if (!string.IsNullOrEmpty(folderOnShare) && Files(s, c).Any())
+                    c.Warn(c.L["\"{0}\": runs in the installer's folder on the share; additional files are copied to the job folder, not beside the installer.", title]);
+                var pushd = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
+                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + pushd + command, SuccessCodes = Codes(V(s, "SuccessCodes")) };
             }
             case "Command":
                 var script = c.Expand(V(s, "Command")).Trim();
@@ -307,7 +325,7 @@ public static class PdqImporter
         string.Concat(Files(s, c).Select(f => $"copy /y \"{f}\" . >nul && "));
 
     private static string CopyFilesPowerShell(XElement s, Context c) =>
-        string.Concat(Files(s, c).Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination . -Force\r\n"));
+        string.Concat(Files(s, c).Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination . -Force -ErrorAction Stop\r\n"));
 
     private static JobStep FileCopy(XElement s, string title, Context c)
     {
@@ -332,13 +350,18 @@ public static class PdqImporter
         }
 
         // Muster oder ohne Unterordner kann FileCopy nicht; Copy-Item kann beides.
+        if (relative is not null)
+            c.Warn(c.L["\"{0}\": folder copy with file patterns still reads from the share; its files are not copied into the package.", title]);
         var patterns = B(s, "CopyAllFiles") ? ["*"]
             : (V(s, "FilePatternsText") ?? V(s, "FilePatterns") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return new JobStep
         {
             Type = StepType.PowerShell,
-            Script = $"New-Item -ItemType Directory -Force -Path {Quote(target)} | Out-Null\r\n"
-                + $"Copy-Item -Path {Quote(source + "\\*")} -Include {string.Join(",", patterns.Select(Quote))} -Destination {Quote(target)} -Force{(B(s, "IncludeSubFolders") ? " -Recurse" : "")}",
+            // Umgebungsvariablen wie %ProgramData% löst PDQ auf dem Ziel auf; PowerShell nimmt sie sonst wörtlich.
+            Script = $"$source = [Environment]::ExpandEnvironmentVariables({Quote(source + "\\*")})\r\n"
+                + $"$target = [Environment]::ExpandEnvironmentVariables({Quote(target)})\r\n"
+                + "New-Item -ItemType Directory -Force -Path $target -ErrorAction Stop | Out-Null\r\n"
+                + $"Copy-Item -Path $source -Include {string.Join(",", patterns.Select(Quote))} -Destination $target -Force -ErrorAction Stop{(B(s, "IncludeSubFolders") ? " -Recurse" : "")}",
         };
     }
 
@@ -436,7 +459,13 @@ public static class PdqImporter
                 if (mode is "None" or null)
                     break;
                 var key = Regex.Replace(V(condition, "Key") ?? "", @"^(Computer\\)?HKEY_[A-Z_]+\\", "", RegexOptions.IgnoreCase);
-                var hive = V(condition, "Hive") switch { "HKEY_CURRENT_USER" => "HKCU", "HKEY_CLASSES_ROOT" => "HKCR", "HKEY_USERS" => "HKU", _ => "HKLM" };
+                // Der Runner läuft als System und prüft HKEY_CURRENT_USER nicht; die Bedingung entfällt lieber, als stets falsch zu sein.
+                if (V(condition, "Hive") == "HKEY_CURRENT_USER" || Regex.IsMatch(V(condition, "Key") ?? "", @"^(Computer\\)?HKEY_CURRENT_USER\\", RegexOptions.IgnoreCase))
+                {
+                    c.Warn(c.L["\"{0}\": registry condition on HKEY_CURRENT_USER is dropped.", title]);
+                    break;
+                }
+                var hive = V(condition, "Hive") switch { "HKEY_CLASSES_ROOT" => "HKCR", "HKEY_USERS" => "HKU", _ => "HKLM" };
                 if (mode == "Exists") target.RegistryKeyExists = $"{hive}\\{key}"; else target.RegistryKeyMissing = $"{hive}\\{key}";
                 if (!string.IsNullOrEmpty(V(condition, "ValueName")))
                     c.Warn(c.L["\"{0}\": registry value \"{1}\" is not compared, only the key is checked.", title, V(condition, "ValueName")!]);

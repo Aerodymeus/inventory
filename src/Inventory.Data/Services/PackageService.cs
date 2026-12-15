@@ -229,6 +229,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             package.ModifiedUtc = DateTime.UtcNow;
             package.ApprovedBy = null;
             package.ApprovedUtc = null;
+            // Auch wenn das Paket beim Laden schon ungeprüft war: eine Freigabe, die inzwischen erteilt wurde, fällt mit derselben Änderung.
+            db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
+            db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
             await db.SaveChangesAsync(ct);
         }
         finally
@@ -275,6 +278,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             package.DeferMinutes = old.DeferMinutes;
             package.ApprovedBy = null;
             package.ApprovedUtc = null;
+            // Auch wenn das Paket beim Laden schon ungeprüft war: eine Freigabe, die inzwischen erteilt wurde, fällt mit derselben Änderung.
+            db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
+            db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
             package.ReplacedDefinition = null;
             package.ReplacedUtc = null;
             package.ModifiedUtc = DateTime.UtcNow;

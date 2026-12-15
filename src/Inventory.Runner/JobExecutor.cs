@@ -896,9 +896,9 @@ namespace Inventory.Runner
             }
 
             var oem = Encoding.GetEncoding((int)GetOEMCP());
-            // Installer starten in ihrem eigenen Ordner (files\p<Paket>\…), damit relative Angaben wie TRANSFORMS=x.mst
-            // oder /configure config.xml die Dateien daneben finden; alle anderen Schritte im Dateiordner des Auftrags.
-            var workingDir = step.Type == StepType.Install ? Path.GetDirectoryName(Path.Combine(filesDir, step.File!)) : filesDir;
+            // Aus PDQ importierte Installer starten in ihrem eigenen Ordner (files\p<Paket>\…), damit relative Angaben wie
+            // TRANSFORMS=x.mst die Dateien daneben finden; alle anderen Schritte wie bisher im Dateiordner des Auftrags.
+            var workingDir = step.Type == StepType.Install && step.StartInFileFolder ? Path.GetDirectoryName(Path.Combine(filesDir, step.File!)) : filesDir;
             return new ProcessStartInfo(fileName, arguments)
             {
                 WorkingDirectory = Directory.Exists(workingDir) ? workingDir : Directory.Exists(filesDir) ? filesDir : baseDir,

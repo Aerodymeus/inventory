@@ -16,7 +16,8 @@ public static class PdqSoftware
 
     /// <summary>Kennzeichnende Wörter in Kleinbuchstaben: ohne Klammerzusätze, Versionsnummern und Füllwörter.</summary>
     public static HashSet<string> Words(string name) =>
-        [.. Separators.Split(Regex.Replace(name.ToLowerInvariant(), @"\(.*?\)", " "))
+        // "64-bit" würde am Bindestrich zerfallen; als "64bit" ist es ein Füllwort.
+        [.. Separators.Split(Regex.Replace(Regex.Replace(name.ToLowerInvariant(), @"\b(32|64)-bit\b", "$1bit"), @"\(.*?\)", " "))
             .Select(w => w.Trim('.'))
             .Where(w => w.Length > 0 && !VersionNumber.IsMatch(w) && !Noise.Contains(w))];
 

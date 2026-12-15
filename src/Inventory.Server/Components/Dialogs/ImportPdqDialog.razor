@@ -192,7 +192,7 @@
         }
         else if (_result is null && !_busy)
         {
-            <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_busy || !_preview.Rows.Any(r => r.Selected))" OnClick="ImportAsync">@L["Import"]</MudButton>
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_busy || !_preview.Rows.Any(r => r.Selected) || _preview.Rows.Any(NameMissing))" OnClick="ImportAsync">@L["Import"]</MudButton>
         }
     </DialogActions>
 </MudDialog>
@@ -374,13 +374,19 @@
         {
             _result = await Import.ImportAsync(_preview!.Rows, await Audit.ActorAsync());
             await Audit.LogAsync(L["Packages imported from PDQ Deploy"],
-                L["{0} created, {1} replaced, {2} from the package library, {3} skipped. The packages taken over from PDQ are not approved yet.", _result.Created, _result.Replaced, _result.FromLibrary, _result.Skipped]);
+                L["{0} created, {1} replaced, {2} from the package library, {3} skipped. The packages taken over from PDQ are not approved yet.", _result.Created, _result.Replaced, _result.FromLibrary, _result.Skipped]
+                + (_result.Changed.Count > 0 ? " " + string.Join(", ", _result.Changed) : ""));
         }
         finally
         {
             _busy = false;
         }
     }
+
+    /// <summary>Eine gewählte Zeile, die ein Paket anlegt, braucht einen Namen (wie Speichern in der Paketbearbeitung).</summary>
+    private static bool NameMissing(PdqImportRow row) =>
+        row.Selected && string.IsNullOrWhiteSpace(row.Name) && !(row.UseCatalog && row.CatalogMatch is not null)
+        && (!row.HasConflict || row.Action == PdqConflict.Rename);
 
     private void SetAllConflicts(PdqConflict? action)
     {
@@ -422,7 +428,7 @@
                         <MudCheckBox @bind-Value="row.Selected" Dense="true" Size="Size.Small" aria-label="@row.Item.Package.Name" />
                         @if (row.HasConflict && row.Action == PdqConflict.Rename && !row.UseCatalog)
                         {
-                            <MudTextField @bind-Value="row.Name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 240px" HelperText="@L["Name \"{0}\" is taken.", row.Item.Package.Name]" />
+                            <MudTextField @bind-Value="row.Name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 240px" Immediate="true" aria-label="@L["New name for {0}", row.Item.Package.Name]" HelperText="@L["Name \"{0}\" is taken.", row.Item.Package.Name]" />
                         }
                         else
                         {
@@ -431,7 +437,7 @@
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@(row.Item.Package.Steps.Count == 1 ? L["1 step"] : L["{0} steps", row.Item.Package.Steps.Count])</MudText>
                         @if (row.HasConflict && !row.UseCatalog)
                         {
-                            <MudSelect T="PdqConflict" @bind-Value="row.Action" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Style="max-width: 170px">
+                            <MudSelect T="PdqConflict" @bind-Value="row.Action" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Style="max-width: 170px" aria-label="@L["Name conflict for {0}", row.Item.Package.Name]">
                                 <MudSelectItem T="PdqConflict" Value="PdqConflict.Rename">@Label(PdqConflict.Rename)</MudSelectItem>
                                 @if (row.Existing is { CatalogId: null })
                                 {

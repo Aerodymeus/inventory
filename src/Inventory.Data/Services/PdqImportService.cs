@@ -40,12 +40,14 @@ public sealed record PdqInstalledCheck(int Computers, int FromInventory, int Fro
 
 public sealed record PdqPreview(List<PdqImportRow> Rows, string? Repository, string? Warning);
 
-public sealed record PdqImportResult(int Created, int Replaced, int FromLibrary, int Skipped, List<string> Errors);
+/// <param name="Changed">Namen der angelegten und ersetzten Pakete, für das Protokoll.</param>
+public sealed record PdqImportResult(int Created, int Replaced, int FromLibrary, int Skipped, List<string> Errors, List<string> Changed);
 
 /// <summary>Liest einen PDQ-Export oder eine Datenbank-Kopie in eine Vorschau und legt die gewählten Pakete an.</summary>
 public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFactory, PackageService packages, CatalogService catalog, IStringLocalizer<SharedResource>? localizer = null)
 {
     private readonly IStringLocalizer L = localizer ?? PassthroughLocalizer.Instance;
+    private const int MaxImportDepth = 32;
 
     /// <param name="repository">Nur für den XML-Export: Wert von $(Repository). Die Datenbank kennt ihn selbst.</param>
     /// <param name="copyFiles">Installer aus dem Repository in den Paketordner kopieren statt sie von der Freigabe zu starten.</param>
@@ -80,16 +82,18 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var existing = (await db.Packages.AsNoTracking().ToListAsync(ct)).ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
-        var taken = new HashSet<string>(existing.Keys, StringComparer.OrdinalIgnoreCase);
+        // Wie die Spalte (NOCASE): nur A–Z ohne Groß/klein, "Überwachung" und "überwachung" sind verschiedene Pakete.
+        var all = await db.Packages.AsNoTracking().ToListAsync(ct);
+        var existing = all.ToDictionary(p => NoCase(p.Name));
+        var taken = new HashSet<string>(all.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rows = new List<PdqImportRow>();
         foreach (var item in items.OrderBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
         {
             var name = item.Package.Name.Trim();
             // Auch ein Name, den eine frühere Zeile als Ersatz ("Viewer (2)") bekommen hat, ist vergeben.
-            var duplicate = !seen.Add(name) || (!existing.ContainsKey(name) && taken.Contains(name));
-            var row = new PdqImportRow { Item = item, Name = name, Existing = existing.GetValueOrDefault(name), DuplicateInImport = duplicate };
+            var duplicate = !seen.Add(name) || (!existing.ContainsKey(NoCase(name)) && taken.Contains(name));
+            var row = new PdqImportRow { Item = item, Name = name, Existing = existing.GetValueOrDefault(NoCase(name)), DuplicateInImport = duplicate };
             if (row.HasConflict)
                 row.Name = UniqueName(name, taken);
             taken.Add(row.Name);
@@ -149,7 +153,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         {
             row.InstalledPrograms = [];
             row.InstalledOn = null;
-            if (!row.Checkable)
+            // Ohne jede Softwareliste ist "nicht installiert" nicht belegt.
+            if (!row.Checkable || software.Count == 0)
                 continue;
             var words = PdqSoftware.Words(row.Item.Package.Name);
             var hits = byProgram.Where(p => PdqSoftware.Matches(words, p.Value.Words)).ToList();
@@ -158,6 +163,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         }
         return new PdqInstalledCheck(software.Count, fromInventory, fromPdq, pdq?.LastScanUtc, pdq?.Warning);
     }
+
+    private static string NoCase(string name) => string.Concat(name.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
 
     /// <summary>"Name (2)", "Name (3)" … bis der Name frei ist.</summary>
     public static string UniqueName(string name, IReadOnlySet<string> taken)
@@ -212,7 +219,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         [.. Regex.Replace(name, @"\(.*?\)", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(w => !Regex.IsMatch(w, @"^v?\d+(\.\d+)+$") && !NoiseWords.Contains(w))];
 
-    private static string Key(string name) => new([.. name.ToLowerInvariant().Where(char.IsLetterOrDigit)]);
+    // "+" und "#" unterscheiden Programme: Notepad++ ist nicht Notepad, C# nicht C.
+    private static string Key(string name) => new([.. name.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '+' or '#')]);
 
     /// <summary>Legt die gewählten Pakete an. Eingebettete Pakete entstehen vor denen, die sie einbetten.</summary>
     public async Task<PdqImportResult> ImportAsync(IReadOnlyList<PdqImportRow> rows, AuditActor actor, CancellationToken ct = default)
@@ -222,12 +230,21 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         var done = new HashSet<PdqImportRow>();
         var errors = new List<string>();
         var replacedTargets = new Dictionary<int, string>();
+        var changed = new List<string>();
         int created = 0, replaced = 0, fromLibrary = 0, skipped = 0;
 
         async Task ImportRowAsync(PdqImportRow row, HashSet<PdqImportRow> path)
         {
             if (done.Contains(row) || !path.Add(row))
                 return;
+            // Eine lange Kette ohne Zyklus aus einer präparierten Datei soll den Stapel nicht sprengen; tiefer verschachtelt speichert PackageService ohnehin nicht.
+            if (path.Count > MaxImportDepth)
+            {
+                path.Remove(row);
+                done.Add(row);
+                errors.Add(L["{0}: nested too deeply.", row.Name]);
+                return;
+            }
             foreach (var nested in row.Item.Nested)
                 if (nested.Target is { } target && byItem.TryGetValue(target, out var targetRow))
                     await ImportRowAsync(targetRow, path);
@@ -247,8 +264,13 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 if (row.UseCatalog && row.CatalogMatch is { } entry)
                 {
                     await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    var package = await db.Packages.AsNoTracking().FirstOrDefaultAsync(p => p.CatalogId == entry.Id, ct)
-                                  ?? await catalog.ImportAsync(entry.Id, autoUpdate: false, createCollection: false, actor, ct: ct);
+                    var package = await db.Packages.AsNoTracking().FirstOrDefaultAsync(p => p.CatalogId == entry.Id, ct);
+                    if (package is null)
+                    {
+                        // Nur ein neues Bibliothekspaket kommt in den PDQ-Ordner; ein vorhandenes bleibt, wo es ist.
+                        package = await catalog.ImportAsync(entry.Id, autoUpdate: false, createCollection: false, actor, ct: ct);
+                        await packages.SetFolderAsync(package.Id, row.Item.Folder, ct);
+                    }
                     ids[row.Item] = package.Id;
                     fromLibrary++;
                     return;
@@ -277,12 +299,14 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     }
                     await packages.ReplaceAsync(row.Existing.Id, draft, ct);
                     ids[row.Item] = row.Existing.Id;
+                    changed.Add(L["{0} (replaced)", row.Name]);
                     await CopyFilesAsync(row, row.Existing.Id, errors, ct);
                     replaced++;
                     return;
                 }
                 var newPackage = await packages.SaveAsync(null, row.Name, draft.Version, draft.Description, ct);
                 ids[row.Item] = newPackage.Id;
+                changed.Add(row.Name);
                 await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
                 foreach (var step in draft.Steps)
                     await packages.SaveStepAsync(newPackage.Id, null, step.Definition, step.NestedPackageId, ct);
@@ -298,7 +322,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
 
         foreach (var row in rows)
             await ImportRowAsync(row, []);
-        return new PdqImportResult(created, replaced, fromLibrary, skipped, errors);
+        return new PdqImportResult(created, replaced, fromLibrary, skipped, errors, changed);
     }
 
     /// <summary>

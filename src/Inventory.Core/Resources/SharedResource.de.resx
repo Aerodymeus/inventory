@@ -11960,9 +11960,6 @@
   <data name="Installers are being copied from the PDQ repository." xml:space="preserve">
     <value>Die Installer werden aus dem PDQ-Repository kopiert.</value>
   </data>
-  <data name="&quot;{0}&quot;: additional file {1} is outside the repository and not copied." xml:space="preserve">
-    <value>„{0}“: Zusatzdatei {1} liegt außerhalb des Repositorys und wird nicht kopiert.</value>
-  </data>
   <data name="&quot;{0}&quot;: still started from the share; this kind of installer is not copied." xml:space="preserve">
     <value>„{0}“: startet weiter von der Freigabe; diese Art Installer wird nicht kopiert.</value>
   </data>
@@ -12079,5 +12076,38 @@
   </data>
   <data name="&quot;{0}&quot;: conditions and error handling of the nested package step are not applied; its steps run with their own." xml:space="preserve">
     <value>„{0}“: Bedingungen und Fehlerbehandlung des Schritts mit dem eingebetteten Paket gelten nicht; dessen Schritte laufen mit ihren eigenen.</value>
+  </data>
+  <data name="Package ID {0} appears more than once." xml:space="preserve">
+    <value>Die Paket-ID {0} kommt mehrfach vor.</value>
+  </data>
+  <data name="Package conditions on files or the registry are checked before every step, not once at the start; a step that changes them skips the following steps." xml:space="preserve">
+    <value>Paketbedingungen auf Dateien oder die Registry werden vor jedem Schritt geprüft, nicht einmal zu Beginn; ein Schritt, der sie ändert, überspringt die folgenden Schritte.</value>
+  </data>
+  <data name="&quot;{0}&quot;: file copies run as System; user paths such as %APPDATA% point to the System profile." xml:space="preserve">
+    <value>„{0}“: Dateikopien laufen als System; Benutzerpfade wie %APPDATA% zeigen auf das Profil von System.</value>
+  </data>
+  <data name="&quot;{0}&quot;: additional file {1} is outside the repository; the step runs from the share." xml:space="preserve">
+    <value>„{0}“: Die zusätzliche Datei {1} liegt außerhalb des Repositorys; der Schritt läuft von der Freigabe.</value>
+  </data>
+  <data name="&quot;{0}&quot;: runs in the installer&#x27;s folder on the share; additional files are copied to the job folder, not beside the installer." xml:space="preserve">
+    <value>„{0}“: läuft im Ordner des Installers auf der Freigabe; zusätzliche Dateien landen im Auftragsordner, nicht neben dem Installer.</value>
+  </data>
+  <data name="&quot;{0}&quot;: folder copy with file patterns still reads from the share; its files are not copied into the package." xml:space="preserve">
+    <value>„{0}“: Die Ordnerkopie mit Dateimustern liest weiter von der Freigabe; ihre Dateien werden nicht ins Paket kopiert.</value>
+  </data>
+  <data name="&quot;{0}&quot;: registry condition on HKEY_CURRENT_USER is dropped." xml:space="preserve">
+    <value>„{0}“: Die Registry-Bedingung auf HKEY_CURRENT_USER entfällt.</value>
+  </data>
+  <data name="{0}: nested too deeply." xml:space="preserve">
+    <value>{0}: zu tief verschachtelt.</value>
+  </data>
+  <data name="{0} (replaced)" xml:space="preserve">
+    <value>{0} (ersetzt)</value>
+  </data>
+  <data name="New name for {0}" xml:space="preserve">
+    <value>Neuer Name für {0}</value>
+  </data>
+  <data name="Name conflict for {0}" xml:space="preserve">
+    <value>Namenskonflikt bei {0}</value>
   </data>
 </root>

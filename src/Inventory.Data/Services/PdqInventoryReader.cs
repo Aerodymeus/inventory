@@ -20,6 +20,7 @@ public static class PdqInventoryReader
         string? version;
         try
         {
+            PdqDatabaseReader.RequireTables(db, L["Not a PDQ Inventory database."], "DatabaseInfo", "Applications", "Computers");
             using var check = db.CreateCommand();
             // Die Programmtabelle gibt es nur in PDQ Inventory; eine PDQ-Deploy-Datenbank fällt hier durch.
             check.CommandText = "SELECT Version FROM DatabaseInfo LIMIT 1; SELECT 1 FROM Applications LIMIT 1;";
@@ -38,8 +39,11 @@ public static class PdqInventoryReader
         {
             command.CommandText = "SELECT c.Name, a.Name FROM Applications a JOIN Computers c ON c.ComputerId = a.ComputerId WHERE a.Name IS NOT NULL AND c.Name IS NOT NULL";
             using var reader = command.ExecuteReader();
-            while (reader.Read())
+            // Doppelte ComputerId in einer präparierten Datei vervielfachen die Zeilen des Joins; hier ist Schluss.
+            for (var count = 0; reader.Read(); count++)
             {
+                if (count == PdqDatabaseReader.MaxRows)
+                    throw new InvalidDataException($"More than {PdqDatabaseReader.MaxRows} installed programs.");
                 var key = PdqSoftware.ComputerKey(reader.GetString(0));
                 if (!software.TryGetValue(key, out var list))
                     software[key] = list = [];

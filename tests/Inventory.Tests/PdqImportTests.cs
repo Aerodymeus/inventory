@@ -323,6 +323,7 @@ public class PdqImportTests
     [InlineData("WinRAR Lizenz", "WinRAR", false)]
     [InlineData("Uninstall Mozilla Firefox 1.4", "Mozilla Firefox", false)]
     [InlineData("Citrix Workspace App 26.10.0.31 NICHT DEN INSTALLUSER AENDERN!!!", "Citrix Workspace", false)]
+    [InlineData("Notepad++ (64-bit) 8.9.9.1", "Notepad", false)]
     public void Package_library_matches_need_the_same_program_name(string pdqName, string catalogName, bool expected) =>
         Assert.Equal(expected, PdqImportService.SameProgram(pdqName, catalogName));
 
@@ -334,6 +335,7 @@ public class PdqImportTests
     [InlineData("PDQ Deploy 20.2.31.0", "PDQ Inventory", false)]
     [InlineData("Java 10 (64-bit) 10.0.2.0", "Java 8 Update 513 (64-bit)", false)]
     [InlineData("SQL Server Management Studio 22.12.1", "Greenshot", false)]
+    [InlineData("Java 8 64-bit", "Java 8 Update 513 (64-bit)", true)]
     public void Packages_are_matched_to_installed_programs_by_their_words(string package, string program, bool expected) =>
         Assert.Equal(expected, PdqSoftware.Matches(PdqSoftware.Words(package), PdqSoftware.Words(program)));
 
@@ -505,6 +507,66 @@ public class PdqImportTests
         var item = One(Install(@"$(Repository)\Tools\Viewer\setup.exe", includeDirectory: true));
         Assert.Equal(new PdqFile(Repository + @"\Tools\Viewer", @"Tools\Viewer", true), Assert.Single(item.Files));
         Assert.Equal(@"Tools\Viewer\setup.exe", item.Package.Steps[0].Definition.File);
+        Assert.True(item.Package.Steps[0].Definition.StartInFileFolder);
+    }
+
+    /// <summary>Was nicht mitkommt, bleibt auf der Freigabe; sonst fehlte z. B. TRANSFORMS=x.mst auf dem Ziel.</summary>
+    [Fact]
+    public void An_additional_file_outside_the_repository_keeps_the_installer_on_the_share()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi").Replace("<MsiOperation>", @"<Files>\\other\share\x.mst</Files><MsiOperation>"));
+        Assert.Empty(item.Files);
+        Assert.Equal(StepType.Command, item.Package.Steps[0].Definition.Type);
+        Assert.Contains(item.Warnings, w => w.Contains("outside the repository; the step runs from the share"));
+    }
+
+    [Fact]
+    public void Include_entire_directory_on_the_share_starts_in_the_installer_folder()
+    {
+        var script = One(Install(@"$(Repository)\Tools\run.vbs", includeDirectory: true)).Package.Steps[0].Definition.Script;
+        Assert.StartsWith($"pushd \"{Repository}\\Tools\" && ", script);
+    }
+
+    [Fact]
+    public void Hkcu_registry_conditions_are_dropped_with_a_warning()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi"),
+            "<PackageStepCondition><TypeName>Registry</TypeName><ConditionMode>Exists</ConditionMode><Hive>HKEY_CURRENT_USER</Hive><Key>Software\\X</Key></PackageStepCondition>");
+        Assert.Null(item.Package.Steps[0].Definition.Conditions);
+        Assert.Contains(item.Warnings, w => w.Contains("HKEY_CURRENT_USER"));
+    }
+
+    private static List<PdqImportItem> Packages(string packages) =>
+        PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(
+            $"""<AdminArsenal.Export Code="PDQDeploy" Version="20.2.31.0"><Folder><Children type="list">{packages}</Children></Folder></AdminArsenal.Export>""")), L), Repository, L);
+
+    [Fact]
+    public void Empty_folder_levels_are_dropped() =>
+        Assert.Equal("A", Assert.Single(Packages(@"<Package><Name>P</Name><Path>Packages\\A\P</Path></Package>")).Folder);
+
+    [Fact]
+    public void Duplicate_package_ids_are_rejected() =>
+        Assert.Throws<InvalidDataException>(() => Packages("<Package><PackageId>1</PackageId><Name>A</Name></Package><Package><PackageId>1</PackageId><Name>B</Name></Package>"));
+
+    /// <summary>Eine Sicht unter einem Tabellennamen könnte endlos Zeilen liefern; gelesen werden nur echte Tabellen.</summary>
+    [Fact]
+    public void Database_reader_rejects_views()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, "DROP TABLE PackageDefinitions; CREATE VIEW PackageDefinitions AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x AS PackageDefinitionId FROM n");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     /// <summary>Wie bei PDQ liegen Zusatzdateien neben dem Installer, wo der Runner ihn startet.</summary>

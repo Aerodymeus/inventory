@@ -221,7 +221,9 @@ public class PdqUploadSecurityTests
                 var packages = new PackageService(db, new PackageRepository(repoDir));
                 var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
                 var import = new PdqImportService(db, packages, catalog);
-                var preview = await import.ReadAsync(File.OpenRead(path), "evil.db", null, copyFiles: true);
+                // Vor dem Aufräumen schließen: unter Windows ließe sich die Datei sonst nicht löschen.
+                await using var input = File.OpenRead(path);
+                var preview = await import.ReadAsync(input, "evil.db", null, copyFiles: true);
 
                 // Belegt: der Pfad stammt ungeprüft aus der hochgeladenen Datei. Beim Import mit "Installer kopieren"
                 // liest der Server mit seinem eigenen Konto von dort. Die Vorschau muss ihn deshalb zeigen.
