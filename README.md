@@ -1,6 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logos/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/logos/logo.png">
     <img src="docs/logos/logo.png" alt="Inventory" height="80">
   </picture>
 </p>
