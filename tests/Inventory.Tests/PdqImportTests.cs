@@ -819,6 +819,16 @@ public class PdqImportTests
         Assert.Contains(item.Warnings, w => w.Contains("condition RegistryKeyExists appears more than once"));
     }
 
+    /// <summary>Eine große Paketbedingung steckt in jedem Schritt: die gespeicherten Schritte zählen zum Budget, nicht nur der Export.</summary>
+    [Fact]
+    public void A_large_package_condition_repeated_in_many_steps_is_refused()
+    {
+        var condition = $"<PackageStepCondition><TypeName>File</TypeName><FileConditionMode>Exists</FileConditionMode><Directory>C:\\{new string('d', 1 << 20)}</Directory><Filename>a.txt</Filename></PackageStepCondition>";
+        var steps = string.Concat(Enumerable.Range(0, 80).Select(i => $"""<CommandStep><Command>echo {i}</Command><Title>c{i}</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>"""));
+        var refused = Assert.Throws<InvalidDataException>(() => One(steps, condition));
+        Assert.Contains("too large", refused.Message);
+    }
+
     [Fact]
     public void A_one_line_for_loop_runs_as_a_batch_file()
     {

@@ -203,6 +203,8 @@ public static class PdqImporter
                 case "StopDeploymentSuccess": context.Warn(context.L["\"{0}\": \"stop deployment with success\" does not exist; an error aborts.", title]); break;
             }
             step.Conditions = Conditions(fromPackage, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
+            // Paketbedingungen stecken in jedem Schritt: so gespeichert zählt jeder Schritt mit seiner ganzen Größe zum Budget.
+            context.Budget.Take(JobJson.Serialize(step).Length);
 
             // Ein eigener Befehl kann auch deinstallieren (msiexec /x), ohne dass MsiOperation das sagt: dann nicht prüfbar.
             if (type == "Install" && V(s, "MsiOperation") != "Uninstall" && V(s, "CustomCommandLine") is null)
