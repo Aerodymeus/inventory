@@ -40,27 +40,46 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
 
     public PackageRepository Repository => repository;
 
-    /// <summary>Pakete, deren Dateien gerade geschrieben werden; geprüft und eingetragen unter <see cref="ApprovalLock"/>.</summary>
-    private static readonly HashSet<int> FilesChanging = [];
-    private static readonly SemaphoreSlim ApprovalLock = new(1, 1);
+    /// <summary>Pakete, deren Dateien gerade geschrieben werden, mit Anzahl der Schreiber; geprüft und gezählt unter <see cref="ApprovalLock"/>.</summary>
+    private readonly Dictionary<int, int> FilesChanging = [];
+    private readonly SemaphoreSlim ApprovalLock = new(1, 1);
 
     /// <summary>
     /// Sperrt die Freigabe, solange Dateien des Pakets geschrieben werden, und hebt sie davor und danach auf. Eine Freigabe, die
-    /// schon läuft, endet vor dem Eintragen und wird dann aufgehoben; eine spätere scheitert, bis die Sperre wieder weg ist.
+    /// schon läuft, endet vor dem Eintragen und wird dann aufgehoben; eine spätere scheitert, bis der letzte Schreiber fertig ist.
     /// </summary>
     public async Task<IAsyncDisposable> BeginFileChangeAsync(int id, CancellationToken ct = default)
     {
         await ApprovalLock.WaitAsync(ct);
         try
         {
-            FilesChanging.Add(id);
+            FilesChanging[id] = FilesChanging.GetValueOrDefault(id) + 1;
         }
         finally
         {
             ApprovalLock.Release();
         }
-        await RevokeApprovalAsync(id, ct);
+        try
+        {
+            await RevokeApprovalAsync(id, ct);
+        }
+        catch
+        {
+            // Ohne zurückgegebene Sperre gäbe sie sonst niemand frei, und das Paket bliebe bis zum Neustart gesperrt.
+            await EndFileChangeAsync(id);
+            throw;
+        }
         return new FileChange(this, id);
+    }
+
+    private async Task EndFileChangeAsync(int id)
+    {
+        await ApprovalLock.WaitAsync();
+        if (FilesChanging[id] == 1)
+            FilesChanging.Remove(id);
+        else
+            FilesChanging[id]--;
+        ApprovalLock.Release();
     }
 
     private sealed class FileChange(PackageService service, int id) : IAsyncDisposable
@@ -73,9 +92,7 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             }
             finally
             {
-                await ApprovalLock.WaitAsync();
-                FilesChanging.Remove(id);
-                ApprovalLock.Release();
+                await service.EndFileChangeAsync(id);
             }
         }
     }
@@ -86,7 +103,7 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         await ApprovalLock.WaitAsync(ct);
         try
         {
-            if (FilesChanging.Contains(id))
+            if (FilesChanging.ContainsKey(id))
                 throw new InvalidOperationException(L["Files of this package are being copied; approve it afterwards."]);
             return await approve();
         }

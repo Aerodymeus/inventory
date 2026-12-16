@@ -237,6 +237,18 @@ public static class PdqImporter
                     // Der Runner startet den Installer in seinem Ordner; Zusatzdateien legt PDQ daneben, hier genauso.
                     var name = Context.FileName(relative);
                     var folder = relative[..^name.Length].TrimEnd('\\');
+                    // Verweise auf mitkopierte Dateien (TRANSFORMS=\\server\Repository\x.mst) zeigen danach in den Ordner des Installers.
+                    var arguments = c.Expand(V(s, "Parameters"));
+                    foreach (var extra in Files(s, c))
+                        arguments = arguments.Replace(extra, Context.FileName(c.Relative(extra)!), StringComparison.OrdinalIgnoreCase);
+                    if (B(s, "IncludeDirectory") && folder.Length > 0)
+                        arguments = arguments.Replace(file[..^name.Length], "", StringComparison.OrdinalIgnoreCase);
+                    arguments = arguments.Replace(file, name, StringComparison.OrdinalIgnoreCase);
+                    if (arguments.Contains(c.Repository!, StringComparison.OrdinalIgnoreCase))
+                    {
+                        c.Warn(c.L["\"{0}\": the parameters refer to other files on the share; the step runs from the share.", title]);
+                        goto share;
+                    }
                     string Beside(string fileName) => folder.Length == 0 ? fileName : folder + "\\" + fileName;
                     if (B(s, "IncludeDirectory") && folder.Length > 0)
                         c.Stage(new PdqFile(file[..^(name.Length + 1)], folder, true), title);
@@ -248,30 +260,32 @@ public static class PdqImporter
                     }
                     foreach (var extra in Files(s, c))
                         c.Stage(new PdqFile(extra, Beside(Context.FileName(c.Relative(extra)!)), false), title);
-                    return new JobStep { Type = StepType.Install, File = relative, StartInFileFolder = true, Arguments = c.Expand(V(s, "Parameters")), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                    return new JobStep { Type = StepType.Install, File = relative, StartInFileFolder = true, Arguments = arguments, SuccessCodes = Codes(V(s, "SuccessCodes")) };
                 }
                 if (c.CopyToPackage && file.Length > 0 && c.Relative(file) is not null)
                     c.Warn(c.L["\"{0}\": still started from the share; this kind of installer is not copied.", title]);
                 else if (c.CopyToPackage && file.Length > 0)
                     c.Warn(c.L["\"{0}\": {1} is outside the repository and stays on the share.", title, file]);
                 share:
-                if (command.Length == 0)
+                var custom = command.Length > 0;
+                if (!custom)
                     command = InstallCommand(file, c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
                 // PDQ startet mit "Include Entire Directory" im Ordner des Installers; pushd erreicht das auch auf der Freigabe.
                 var cut = file.Replace('/', '\\').LastIndexOf('\\');
                 var folderOnShare = B(s, "IncludeDirectory") && cut > 0 ? file[..cut] : null;
                 if (!string.IsNullOrEmpty(folderOnShare) && Files(s, c).Any())
                     c.Warn(c.L["\"{0}\": runs in the installer's folder on the share; additional files are copied to the job folder, not beside the installer.", title]);
-                var pushd = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
+                var start = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
+                // Ein eigener Befehl wie "msiexec /i app.msi" erwartet den Installer im Arbeitsordner, wohin PDQ ihn kopiert.
+                if (custom && file.Length > 0 && start.Length == 0)
+                    start = $"copy /y \"{file}\" . >nul && ";
                 // Wie der Install-Schritt des Runners: ohne eigene Angabe zählen auch "Neustart nötig" (3010, 1641) als Erfolg.
                 var codes = Codes(V(s, "SuccessCodes"));
-                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + pushd + command, SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] };
+                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + start + command, SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] };
             }
+            // Auch eine einzelne Zeile ist in PDQ eine Batchdatei: "for %%F in (...)" ginge mit cmd /c nicht.
             case "Command":
-                var script = c.Expand(V(s, "Command")).Trim();
-                return script.Contains('\n')
-                    ? new JobStep { Type = StepType.PowerShell, Script = CopyFilesPowerShell(s, c) + BatchWrapper(script), SuccessCodes = Codes(V(s, "SuccessCodes")) }
-                    : new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + script, SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                return new JobStep { Type = StepType.PowerShell, Script = CopyFilesPowerShell(s, c) + BatchWrapper(c.Expand(V(s, "Command")).Trim()), SuccessCodes = Codes(V(s, "SuccessCodes")) };
             case "PowerShell":
                 if (!string.IsNullOrWhiteSpace(V(s, "CustomCommandLine")))
                     c.Warn(c.L["\"{0}\": custom PowerShell command line is ignored.", title]);
@@ -320,7 +334,7 @@ public static class PdqImporter
         }
     }
 
-    /// <summary>PDQ führt mehrzeilige Befehle als Batchdatei aus; cmd /c nimmt nur eine Zeile, daher schreibt PowerShell die Datei.</summary>
+    /// <summary>PDQ führt Befehle als Batchdatei aus; cmd /c nimmt nur eine Zeile und kein %%F, daher schreibt PowerShell die Datei.</summary>
     internal static string BatchWrapper(string batch) =>
         "$batch = Join-Path $env:TEMP ('pdq-' + [guid]::NewGuid() + '.cmd')\r\n"
         + "[IO.File]::WriteAllText($batch, @'\r\n" + batch.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n'@, [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage))\r\n"
@@ -425,26 +439,38 @@ public static class PdqImporter
 
     private static StepConditions? Conditions(IEnumerable<XElement> package, IEnumerable<XElement> step, string title, Context c)
     {
-        var fromPackage = new StepConditions();
-        foreach (var condition in package)
-            Apply(fromPackage, condition, title, c);
-        var result = new StepConditions();
-        foreach (var condition in step)
-            Apply(result, condition, title, c);
-
+        // Jede Art Bedingung fasst nur einen Wert; mehrere (zwei Registry-Schlüssel, zwei Dateien) müssten alle gelten.
+        StepConditions Collect(IEnumerable<XElement> conditions)
+        {
+            var collected = new StepConditions();
+            foreach (var condition in conditions)
+            {
+                var one = new StepConditions();
+                Apply(one, condition, title, c);
+                Merge(collected, one, name => c.Warn(c.L["\"{0}\": condition {1} appears more than once; only the first is checked.", title, name]));
+            }
+            return collected;
+        }
+        var result = Collect(step);
         // Paketweite Bedingungen gelten zusätzlich; nennen beide dasselbe, gilt die des Schritts.
+        Merge(result, Collect(package), name => c.Warn(c.L["\"{0}\": condition {1} is set on the package and the step; the step wins.", title, name]));
+        return result.IsEmpty ? null : result;
+    }
+
+    /// <summary>Übernimmt die gesetzten Bedingungen aus <paramref name="source"/>, wo <paramref name="target"/> noch keine hat; sonst meldet es <paramref name="conflict"/>.</summary>
+    private static void Merge(StepConditions target, StepConditions source, Action<string> conflict)
+    {
         foreach (var property in typeof(StepConditions).GetProperties().Where(p => p.CanWrite))
         {
-            var outer = property.GetValue(fromPackage);
-            if (outer is null)
+            var value = property.GetValue(source);
+            if (value is null)
                 continue;
-            var inner = property.GetValue(result);
-            if (inner is null)
-                property.SetValue(result, outer);
-            else if (!Equals(inner, outer))
-                c.Warn(c.L["\"{0}\": condition {1} is set on the package and the step; the step wins.", title, property.Name]);
+            var existing = property.GetValue(target);
+            if (existing is null)
+                property.SetValue(target, value);
+            else if (!Equals(existing, value))
+                conflict(property.Name);
         }
-        return result.IsEmpty ? null : result;
     }
 
     private static void Apply(StepConditions target, XElement condition, string title, Context c)

@@ -784,6 +784,21 @@ public sealed class PackageTests : IDisposable
         Assert.True(await _packages.ApproveIfUnchangedAsync(p.Id, "danach", after.ModifiedUtc));
     }
 
+    /// <summary>Zwei Importe schreiben gleichzeitig: erst wenn beide fertig sind, ist die Freigabe wieder möglich.</summary>
+    [Fact]
+    public async Task Approval_stays_blocked_until_the_last_file_change_ends()
+    {
+        var p = await _packages.SaveAsync(null, "P", null, null);
+        await _packages.SaveStepAsync(p.Id, null, Command("p"), null);
+
+        var first = await _packages.BeginFileChangeAsync(p.Id);
+        var second = await _packages.BeginFileChangeAsync(p.Id);
+        await first.DisposeAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ApproveAsync(p.Id, "währenddessen"));
+        await second.DisposeAsync();
+        await _packages.ApproveAsync(p.Id, "danach");
+    }
+
     [Fact]
     public void Folders_are_limited_in_depth_and_length()
     {

@@ -779,4 +779,101 @@ public class PdqImportTests
         foreach (var bad in new[] { @"\\other\share", "D:Backups", @"D:\..\x", "D:/x", @"D:\a:b", @"\D:\x" })
             Assert.Null(Inventory.Server.Services.PdqServerSource.BackupFolders("pdq", Inventory.Server.Services.PdqProduct.Deploy, bad));
     }
+
+    /// <summary>Zwei Registry-Bedingungen müssten beide gelten; behalten wird eine, mit Warnung statt stillem Verlust.</summary>
+    [Fact]
+    public void Repeated_conditions_of_one_kind_keep_the_first_and_warn()
+    {
+        var item = One(Install(@"$(Repository)\a.msi"),
+            @"<PackageStepCondition><TypeName>Registry</TypeName><ConditionMode>Exists</ConditionMode><Hive>HKEY_LOCAL_MACHINE</Hive><Key>SOFTWARE\A</Key></PackageStepCondition>"
+            + @"<PackageStepCondition><TypeName>Registry</TypeName><ConditionMode>Exists</ConditionMode><Hive>HKEY_LOCAL_MACHINE</Hive><Key>SOFTWARE\B</Key></PackageStepCondition>");
+        Assert.Equal(@"HKLM\SOFTWARE\A", item.Package.Steps[0].Definition.Conditions!.RegistryKeyExists);
+        Assert.Contains(item.Warnings, w => w.Contains("condition RegistryKeyExists appears more than once"));
+    }
+
+    [Fact]
+    public void A_one_line_for_loop_runs_as_a_batch_file()
+    {
+        var step = Step("""<CommandStep><Command>for %%F in (*.log) do del "%%F"</Command><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>""");
+        Assert.Equal(StepType.PowerShell, step.Type);
+        Assert.Contains("\r\nfor %%F in (*.log) do del \"%%F\"\r\n'@", step.Script);
+        Assert.Contains("cmd.exe /d /c", step.Script);
+    }
+
+    [Fact]
+    public void Parameters_pointing_to_copied_files_follow_them_into_the_package()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi")
+            .Replace("<MsiOperation>", @"<Files>$(Repository)\Common\settings.mst</Files><Parameters>TRANSFORMS=""$(Repository)\Common\settings.mst""</Parameters><MsiOperation>"));
+        Assert.Equal(StepType.Install, item.Package.Steps[0].Definition.Type);
+        Assert.Equal("TRANSFORMS=\"settings.mst\"", item.Package.Steps[0].Definition.Arguments);
+    }
+
+    [Fact]
+    public void Parameters_pointing_to_other_share_files_keep_the_installer_on_the_share()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi").Replace("<MsiOperation>", @"<Parameters>CONFIG=$(Repository)\Other\x.cfg</Parameters><MsiOperation>"));
+        Assert.Empty(item.Files);
+        Assert.Equal(StepType.Command, item.Package.Steps[0].Definition.Type);
+        Assert.Contains(item.Warnings, w => w.Contains("parameters refer to other files on the share"));
+    }
+
+    /// <summary>PDQ kopiert den Installer in den Arbeitsordner; ein eigener Befehl verlässt sich darauf.</summary>
+    [Fact]
+    public void A_custom_install_command_finds_the_installer_in_its_folder()
+    {
+        var script = Step(Install(@"$(Repository)\App\app.msi").Replace("<MsiOperation>", "<CustomCommandLine>msiexec /i app.msi /qn</CustomCommandLine><MsiOperation>")).Script;
+        Assert.Equal($"copy /y \"{Repository}\\App\\app.msi\" . >nul && msiexec /i app.msi /qn", script);
+    }
+
+    [Theory]
+    [InlineData("pc01.firma.local", "PC01")]
+    [InlineData("PC01", "PC01")]
+    [InlineData("10.1.1.1", "10.1.1.1")]
+    [InlineData(" 10.1.1.2 ", "10.1.1.2")]
+    public void Computer_keys_drop_the_domain_but_keep_ip_addresses(string name, string key) =>
+        Assert.Equal(key, PdqSoftware.ComputerKey(name));
+
+    [Fact]
+    public void Unique_names_continue_after_the_last_number_given()
+    {
+        var taken = new HashSet<string>(["A", "A (2)"], StringComparer.OrdinalIgnoreCase);
+        var next = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("A (3)", PdqImportService.UniqueName("A", taken, next));
+        taken.Add("A (3)");
+        Assert.Equal("A (4)", PdqImportService.UniqueName("A", taken, next));
+        Assert.Equal("B", PdqImportService.UniqueName("B", taken, next));
+    }
+
+    /// <summary>Viele Pakete auf derselben Definition kopieren deren Schritte; die Ausgabe endet am Budget, nicht am Speicher.</summary>
+    [Fact]
+    public void Database_packages_sharing_a_large_definition_are_limited()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, """
+                    CREATE TABLE DatabaseInfo (Version TEXT);
+                    CREATE TABLE SystemVariables (Name TEXT, Value TEXT);
+                    CREATE TABLE PackageDefinitions (PackageDefinitionId INTEGER);
+                    INSERT INTO PackageDefinitions VALUES (1);
+                    CREATE TABLE PackageSteps (PackageStepId INTEGER, PackageDefinitionId INTEGER, Sequence INTEGER, StepType TEXT);
+                    INSERT INTO PackageSteps VALUES (1, 1, 0, 'Command');
+                    CREATE TABLE CommandSteps (PackageStepId INTEGER, Command TEXT);
+                    CREATE TABLE PackageStepConditions (PackageStepConditionId INTEGER, PackageStepId TEXT, PackageDefinitionId INTEGER, Sequence INTEGER, TypeName TEXT);
+                    CREATE TABLE Packages (PackageId INTEGER, PackageDefinitionId INTEGER, Name TEXT, Path TEXT);
+                    """);
+                Exec(db, "INSERT INTO CommandSteps VALUES (1, @p0)", new string('x', 1 << 20));
+                Exec(db, "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 100) INSERT INTO Packages SELECT x, 1, 'P' || x, 'Packages\\P' || x FROM n");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

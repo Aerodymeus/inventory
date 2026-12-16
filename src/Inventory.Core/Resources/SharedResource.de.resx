@@ -12140,4 +12140,13 @@
   <data name="Optional: UNC path of the PDQ repository, replacing the one in the database (needed if that is a local path on the PDQ server)." xml:space="preserve">
     <value>Optional: UNC-Pfad des PDQ-Repositorys statt des Werts aus der Datenbank (nötig, wenn dieser ein lokaler Pfad auf dem PDQ-Server ist).</value>
   </data>
+  <data name="&quot;{0}&quot;: condition {1} appears more than once; only the first is checked." xml:space="preserve">
+    <value>„{0}“: Bedingung {1} kommt mehrfach vor; nur die erste wird geprüft.</value>
+  </data>
+  <data name="&quot;{0}&quot;: the parameters refer to other files on the share; the step runs from the share." xml:space="preserve">
+    <value>„{0}“: Die Parameter verweisen auf weitere Dateien der Freigabe; der Schritt läuft von der Freigabe.</value>
+  </data>
+  <data name="PDQ Inventory backup folder (optional)" xml:space="preserve">
+    <value>Sicherungsordner von PDQ Inventory (optional)</value>
+  </data>
 </root>

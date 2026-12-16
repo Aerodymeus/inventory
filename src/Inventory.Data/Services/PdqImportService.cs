@@ -55,24 +55,26 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     {
         List<PdqImportItem> items;
         string? warning = null;
+        // Ein Laufwerkspfad gilt nur auf dem PDQ-Server: auf den Zielrechnern bzw. dem Inventory-Server wäre es deren Platte.
+        string? Usable(string? path)
+        {
+            if (path is null || !Regex.IsMatch(path, @"^[A-Za-z]:"))
+                return path;
+            warning = string.Join(" ", new[] { warning, L["The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", path].Value }.OfType<string>());
+            return null;
+        }
         if (Path.GetExtension(fileName).Equals(".db", StringComparison.OrdinalIgnoreCase))
         {
             // SQLite liest nur aus Dateien; die Kopie verschwindet gleich wieder.
             var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
             try
             {
-                await using (var copy = File.Create(path))
+                await using (var copy = PdqDatabaseReader.CreateCopy(path))
                     await file.CopyToAsync(copy, ct);
                 var result = PdqDatabaseReader.Read(path, L);
                 warning = result.Warning;
-                repository = !string.IsNullOrWhiteSpace(repository) ? repository.Trim()
-                    : string.IsNullOrWhiteSpace(result.Repository) ? null : result.Repository.Trim();
-                // Ein Laufwerkspfad gilt nur auf dem PDQ-Server: auf den Zielrechnern bzw. dem Inventory-Server wäre es deren Platte.
-                if (repository is not null && Regex.IsMatch(repository, @"^[A-Za-z]:"))
-                {
-                    warning = string.Join(" ", new[] { warning, L["The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", repository].Value }.OfType<string>());
-                    repository = null;
-                }
+                repository = Usable(!string.IsNullOrWhiteSpace(repository) ? repository.Trim()
+                    : string.IsNullOrWhiteSpace(result.Repository) ? null : result.Repository.Trim());
                 items = PdqImporter.Map(result.Packages, repository, L, copyFiles);
             }
             finally
@@ -85,7 +87,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             using var buffer = new MemoryStream();
             await file.CopyToAsync(buffer, ct);
             buffer.Position = 0;
-            items = PdqImporter.Map(PdqImporter.ReadXml(buffer, L), string.IsNullOrWhiteSpace(repository) ? null : repository.Trim(), L, copyFiles);
+            repository = Usable(string.IsNullOrWhiteSpace(repository) ? null : repository.Trim());
+            items = PdqImporter.Map(PdqImporter.ReadXml(buffer, L), repository, L, copyFiles);
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -94,6 +97,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         var existing = all.ToDictionary(p => NoCase(p.Name));
         var taken = new HashSet<string>(all.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var rows = new List<PdqImportRow>();
         foreach (var item in items.OrderBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
         {
@@ -102,7 +106,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             var duplicate = !seen.Add(name) || (!existing.ContainsKey(NoCase(name)) && taken.Contains(name));
             var row = new PdqImportRow { Item = item, Name = name, Existing = existing.GetValueOrDefault(NoCase(name)), DuplicateInImport = duplicate };
             if (row.HasConflict)
-                row.Name = UniqueName(name, taken);
+                row.Name = UniqueName(name, taken, nextSuffix);
             taken.Add(row.Name);
             rows.Add(row);
         }
@@ -176,11 +180,17 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     private static string NoCase(string name) => string.Concat(name.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
 
     /// <summary>"Name (2)", "Name (3)" … bis der Name frei ist.</summary>
-    public static string UniqueName(string name, IReadOnlySet<string> taken)
+    /// <param name="next">Nächste zu prüfende Nummer je Name: viele gleiche Namen fangen so nicht jedes Mal bei 2 an.</param>
+    public static string UniqueName(string name, IReadOnlySet<string> taken, Dictionary<string, int>? next = null)
     {
-        var candidate = name;
-        for (var i = 2; taken.Contains(candidate); i++)
-            candidate = $"{name} ({i})";
+        if (!taken.Contains(name))
+            return name;
+        var i = next?.GetValueOrDefault(name, 2) ?? 2;
+        string candidate;
+        while (taken.Contains(candidate = $"{name} ({i})"))
+            i++;
+        if (next is not null)
+            next[name] = i + 1;
         return candidate;
     }
 
@@ -311,10 +321,14 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                         errors.Add(L["{0}: {1} already replaces this package; rename or skip one of them.", row.Name, replacedTargets[row.Existing.Id]]);
                         return;
                     }
-                    await packages.ReplaceAsync(row.Existing.Id, draft, ct);
-                    ids[row.Item] = row.Existing.Id;
-                    changed.Add(L["{0} (replaced)", row.Name]);
-                    await CopyFilesAsync(row, row.Existing.Id, errors, ct);
+                    // Die Sperre gilt ab dem neuen Stand bis zum Ende des Kopierens: neue Schritte mit alten Dateien sind nicht freizugeben.
+                    await using (await packages.BeginFileChangeAsync(row.Existing.Id, ct))
+                    {
+                        await packages.ReplaceAsync(row.Existing.Id, draft, ct);
+                        ids[row.Item] = row.Existing.Id;
+                        changed.Add(L["{0} (replaced)", row.Name]);
+                        await CopyFilesAsync(row, row.Existing.Id, errors, ct);
+                    }
                     replaced++;
                     return;
                 }
@@ -333,10 +347,14 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 var newPackage = await packages.SaveAsync(null, name, draft.Version, draft.Description, ct);
                 ids[row.Item] = newPackage.Id;
                 changed.Add(name);
-                await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
-                foreach (var step in draft.Steps)
-                    await packages.SaveStepAsync(newPackage.Id, null, step.Definition, step.NestedPackageId, ct);
-                await CopyFilesAsync(row, newPackage.Id, errors, ct);
+                // Ein halb angelegtes Paket (erste Schritte, Dateien fehlen noch) ist nicht freizugeben.
+                await using (await packages.BeginFileChangeAsync(newPackage.Id, ct))
+                {
+                    await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
+                    foreach (var step in draft.Steps)
+                        await packages.SaveStepAsync(newPackage.Id, null, step.Definition, step.NestedPackageId, ct);
+                    await CopyFilesAsync(row, newPackage.Id, errors, ct);
+                }
                 created++;
             }
             // KeyNotFoundException: das Paket aus der Vorschau wurde inzwischen gelöscht.
@@ -353,19 +371,10 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
 
     /// <summary>
     /// Der Server liest das PDQ-Repository mit seinem eigenen Konto; eine fehlende Datei wird gemeldet, der Rest kopiert.
-    /// Danach ist die Freigabe aufgehoben, wie beim Hochladen: wer während des Kopierens freigibt, gäbe sonst Dateien frei,
-    /// die er nicht gesehen hat.
+    /// Der Aufrufer hält dabei die Sperre aus <see cref="PackageService.BeginFileChangeAsync"/>: wer während des Kopierens
+    /// freigibt, gäbe sonst Dateien frei, die er nicht gesehen hat.
     /// </summary>
     private async Task CopyFilesAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
-    {
-        if (row.Item.Files.Count == 0)
-            return;
-        // Während des Kopierens lässt sich das Paket nicht freigeben; vorher und nachher ist die Freigabe aufgehoben.
-        await using var change = await packages.BeginFileChangeAsync(packageId, ct);
-        await CopyFilesCoreAsync(row, packageId, errors, ct);
-    }
-
-    private async Task CopyFilesCoreAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
     {
         foreach (var file in row.Item.Files)
         {

@@ -240,4 +240,26 @@ public class PdqUploadSecurityTests
             PdqDatabaseReader.DeleteCopy(path);
         }
     }
+
+    /// <summary>Wie bei der Datenbank: ein Laufwerkspfad gälte auf den Zielrechnern bzw. dem Inventory-Server, nicht auf dem PDQ-Server.</summary>
+    [Fact]
+    public async Task A_local_repository_path_is_refused_for_xml_exports_too()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-sec-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var xml = """<AdminArsenal.Export Code="PDQDeploy"><Package><Name>P</Name><Path>Packages\P</Path><PackageDefinition><Steps type="list"><InstallStep><FileName>$(Repository)\a.msi</FileName><TypeName>Install</TypeName><Title>I</Title></InstallStep></Steps></PackageDefinition></Package></AdminArsenal.Export>""";
+            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "export.xml", @"C:\ProgramData\Admin Arsenal\PDQ Deploy\Repository", copyFiles: true);
+            Assert.Null(preview.Repository);
+            Assert.Contains("local path on the PDQ server", preview.Warning);
+            Assert.Empty(Assert.Single(preview.Rows).Item.Files);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
 }

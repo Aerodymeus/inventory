@@ -341,6 +341,12 @@
         _canEdit = await Access.CanAsync(Permissions.PackagesEdit);
         await ReloadAsync();
         _loaded = true;
+        LoadForm();
+    }
+
+    /// <summary>Übernimmt den geladenen Stand in die Eingabefelder; ungespeicherte Eingaben gehen dabei verloren.</summary>
+    private void LoadForm()
+    {
         if (_package is not null)
         {
             _name = _package.Name;
@@ -429,7 +435,9 @@
             if (!await PackageService.ApproveIfUnchangedAsync(Id, await Audit.UserNameAsync(), _package!.ModifiedUtc))
             {
                 Snackbar.Add(L["The package was changed in the meantime. Check it again before approving."], Severity.Warning);
+                // Auch die Eingabefelder und die Erkennung: sonst gäbe der nächste Klick den neuen Stand frei, während der alte zu sehen ist.
                 await ReloadAsync();
+                LoadForm();
                 return;
             }
         }

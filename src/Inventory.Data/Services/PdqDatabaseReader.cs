@@ -16,8 +16,29 @@ public static class PdqDatabaseReader
 
     public sealed record Result(List<XElement> Packages, string? Repository, string? Warning);
 
-    /// <summary>Höchstzahl Zeilen je Abfrage; eine echte Datenbank hat weit weniger, eine präparierte Datei endet hier.</summary>
+    /// <summary>Höchstzahl installierter Programme aus PDQ Inventory; eine echte Datenbank hat weit weniger, eine präparierte Datei endet hier.</summary>
     internal const int MaxRows = 2_000_000;
+
+    /// <summary>
+    /// Gemeinsames Budget aller gelesenen Tabellen von PDQ Deploy und, getrennt davon, der daraus gebauten Pakete (die
+    /// Definitionen und Schritte kopieren). Jede Zeile und jedes Zeichen liegt als XML im Speicher; eine echte Datenbank
+    /// braucht einen Bruchteil davon.
+    /// </summary>
+    internal const int MaxDeployRows = 200_000;
+    internal const long MaxDeployChars = 64L << 20;
+
+    private sealed class Budget(string invalid)
+    {
+        private long _rows, _chars;
+
+        public void Take(long rows, long chars)
+        {
+            _rows += rows;
+            _chars += chars;
+            if (_rows > MaxDeployRows || _chars > MaxDeployChars)
+                throw new InvalidDataException(invalid);
+        }
+    }
 
     /// <summary>
     /// Nur gewöhnliche Tabellen lesen: Eine hochgeladene Datei könnte unter diesem Namen eine (rekursive) Sicht oder eine
@@ -60,21 +81,22 @@ public static class PdqDatabaseReader
             : L["PDQ Deploy database version {0}; tested is {1}. Please check the preview closely.", version ?? "?", TestedVersion].Value;
         var repository = Scalar(db, "SELECT Value FROM SystemVariables WHERE Name = 'Repository'");
 
-        var definitions = ById(Rows(db, "SELECT * FROM PackageDefinitions"), "PackageDefinitionId", invalid);
-        var steps = Rows(db, "SELECT * FROM PackageSteps ORDER BY PackageDefinitionId, Sequence").ToList();
+        var input = new Budget(invalid);
+        var definitions = ById(Rows(db, "SELECT * FROM PackageDefinitions", input), "PackageDefinitionId", invalid);
+        var steps = Rows(db, "SELECT * FROM PackageSteps ORDER BY PackageDefinitionId, Sequence", input).ToList();
         var details = new Dictionary<string, Dictionary<long, XElement>>();
         foreach (var type in steps.Select(s => Text(s, "StepType")).Distinct())
         {
             RequireTables(db, invalid, Sanitize(type) + "Steps");
-            details[type] = ById(Rows(db, $"SELECT * FROM \"{Sanitize(type)}Steps\""), "PackageStepId", invalid);
+            details[type] = ById(Rows(db, $"SELECT * FROM \"{Sanitize(type)}Steps\"", input), "PackageStepId", invalid);
         }
 
-        var conditions = Rows(db, "SELECT * FROM PackageStepConditions ORDER BY Sequence").ToList();
+        var conditions = Rows(db, "SELECT * FROM PackageStepConditions ORDER BY Sequence", input).ToList();
         var conditionDetails = new Dictionary<string, Dictionary<long, XElement>>();
         foreach (var type in conditions.Select(c => Text(c, "TypeName")).Distinct())
         {
             RequireTables(db, invalid, "PackageStepCondition" + Sanitize(type));
-            conditionDetails[type] = ById(Rows(db, $"SELECT * FROM \"PackageStepCondition{Sanitize(type)}\""), "PackageStepConditionId", invalid);
+            conditionDetails[type] = ById(Rows(db, $"SELECT * FROM \"PackageStepCondition{Sanitize(type)}\"", input), "PackageStepConditionId", invalid);
         }
         XElement ConditionList(IEnumerable<XElement> rows) => new("Conditions", rows.Select(c =>
         {
@@ -91,17 +113,36 @@ public static class PdqDatabaseReader
         var stepIds = new HashSet<long>();
         if (!steps.All(s => stepIds.Add(Id(s, "PackageStepId"))))
             throw new InvalidDataException(invalid);
-        // Viele Pakete auf derselben Definition vervielfachen deren Schritte; die Ausgabe insgesamt ist begrenzt wie jede Tabelle.
-        long emitted = 0;
+        // Viele Pakete auf derselben Definition vervielfachen deren Schritte; die Ausgabe hat ein eigenes Budget.
+        var output = new Budget(invalid);
 
         // Das Auto Download Archive enthält nur ältere Bibliotheksversionen.
         var packages = new List<XElement>();
-        foreach (var package in Rows(db, @"SELECT * FROM Packages WHERE Path LIKE 'Packages\%' OR Path LIKE 'Private Packages\%' ORDER BY Path"))
+        foreach (var package in Rows(db, @"SELECT * FROM Packages WHERE Path LIKE 'Packages\%' OR Path LIKE 'Private Packages\%' ORDER BY Path", input))
         {
             var definitionId = Id(package, "PackageDefinitionId");
-            emitted += 1 + packageConditions[definitionId].Count() + stepsByDefinition[definitionId].Sum(s => 1 + stepConditions[Id(s, "PackageStepId")].Count());
-            if (emitted > MaxRows)
-                throw new InvalidDataException(invalid);
+            // Vor dem Kopieren: so viele Zeilen und Zeichen kämen hinzu (Definition, Bedingungen, Schritte samt Details).
+            var copied = new List<XElement>();
+            if (definitions.TryGetValue(definitionId, out var counted))
+                copied.Add(counted);
+            void AddConditions(IEnumerable<XElement> rows)
+            {
+                foreach (var condition in rows)
+                {
+                    copied.Add(condition);
+                    if (conditionDetails[Text(condition, "TypeName")].TryGetValue(Id(condition, "PackageStepConditionId"), out var conditionDetail))
+                        copied.Add(conditionDetail);
+                }
+            }
+            AddConditions(packageConditions[definitionId]);
+            foreach (var step in stepsByDefinition[definitionId])
+            {
+                copied.Add(step);
+                AddConditions(stepConditions[Id(step, "PackageStepId")]);
+                if (details.TryGetValue(Text(step, "StepType"), out var byId) && byId.TryGetValue(Id(step, "PackageStepId"), out var detail))
+                    copied.Add(detail);
+            }
+            output.Take(copied.Count, copied.Sum(Chars));
             var definition = definitions.TryGetValue(definitionId, out var d) ? new XElement("PackageDefinition", d.Elements()) : new XElement("PackageDefinition");
             definition.Add(ConditionList(packageConditions[definitionId]));
             definition.Add(new XElement("Steps", stepsByDefinition[definitionId].Select(s =>
@@ -118,6 +159,18 @@ public static class PdqDatabaseReader
             packages.Add(package);
         }
         return new Result(packages, repository, warning);
+    }
+
+    /// <summary>
+    /// Legt eine temporäre Kopie an, die nur der eigene Benutzer lesen kann: Unter Unix wäre sie im gemeinsamen Temp-Ordner
+    /// sonst für alle lesbar, samt der PDQ-Zugangsdaten und Verteilungen, die der Leser gar nicht abfragt.
+    /// </summary>
+    public static FileStream CreateCopy(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
     }
 
     /// <summary>Löscht eine temporäre Kopie samt der Nebendateien, die SQLite beim Lesen einer WAL-Datenbank anlegt.</summary>
@@ -139,23 +192,24 @@ public static class PdqDatabaseReader
     }
 
     /// <summary>Jede Zeile als Element mit einem Kindelement je Spalte; NULL wird wie im Export zu value="null".</summary>
-    private static IEnumerable<XElement> Rows(SqliteConnection db, string sql)
+    private static IEnumerable<XElement> Rows(SqliteConnection db, string sql, Budget budget)
     {
         using var command = db.CreateCommand();
         command.CommandText = sql;
         using var reader = command.ExecuteReader();
-        for (var count = 0; reader.Read(); count++)
+        while (reader.Read())
         {
-            if (count == MaxRows)
-                throw new InvalidDataException($"More than {MaxRows} rows in one table.");
             var row = new XElement("Row");
             for (var i = 0; i < reader.FieldCount; i++)
                 row.Add(reader.IsDBNull(i)
                     ? new XElement(reader.GetName(i), new XAttribute("value", "null"))
                     : new XElement(reader.GetName(i), Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)));
+            budget.Take(1, Chars(row));
             yield return row;
         }
     }
+
+    private static long Chars(XElement row) => row.Elements().Sum(e => (long)e.Name.LocalName.Length + e.Value.Length);
 
     private static string Text(XElement row, string name) => row.Element(name) is { } e && e.Attribute("value") is null ? e.Value : "";
 

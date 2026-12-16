@@ -28,6 +28,10 @@ public static class PdqSoftware
     public static bool Matches(IReadOnlySet<string> packageWords, IReadOnlySet<string> programWords) =>
         packageWords.Count > 0 && packageWords.IsSubsetOf(programWords);
 
-    /// <summary>Kurzname eines Rechners (ohne Domäne), für den Abgleich zwischen PDQ und Inventory.</summary>
-    public static string ComputerKey(string name) => name.Split('.')[0].Trim().ToUpperInvariant();
+    /// <summary>Kurzname eines Rechners (ohne Domäne), für den Abgleich zwischen PDQ und Inventory; eine IP-Adresse bleibt ganz.</summary>
+    public static string ComputerKey(string name)
+    {
+        name = name.Trim();
+        return (System.Net.IPAddress.TryParse(name, out _) ? name : name.Split('.')[0].Trim()).ToUpperInvariant();
+    }
 }
