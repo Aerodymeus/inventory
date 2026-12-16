@@ -190,6 +190,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 pilot = [];
         }
         Deployment deployment;
+        PackageService.PackagePin pin;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             var package = await db.Packages.AsNoTracking().FirstAsync(p => p.Id == packageId, ct);
@@ -218,16 +219,14 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             };
             // Unter derselben Sperre, unter der ein Import seine Dateiänderung anmeldet: entweder sieht er danach die wartenden
             // Ziele und ersetzt nicht, oder dieser Start sieht die laufende Änderung bzw. den Ersatz seit dem Zusammenstellen.
-            await packages.AdmitAsync(built.PackageIds, async () =>
+            pin = await packages.PinAsync(built.PackageIds, startedUtc, async () =>
             {
-                if (await db.Packages.AnyAsync(p => built.PackageIds.Contains(p.Id) && p.ReplacedUtc > startedUtc, ct))
-                    throw new InvalidOperationException(L["The package was replaced while the deployment was being prepared; start it again."]);
                 db.Deployments.Add(deployment);
                 await db.SaveChangesAsync(ct);
             }, ct);
         }
 
-        Launch(deployment, [.. deployment.Targets.Where(t => t.Status == TargetStatus.Queued)], built, checkOnline: retryOffline);
+        Launch(deployment, [.. deployment.Targets.Where(t => t.Status == TargetStatus.Queued)], built, pin, checkOnline: retryOffline);
         return deployment;
     }
 
@@ -255,29 +254,29 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
     /// läuft dieser ungeprüfte Stand nicht. Maßgeblich ist <see cref="Package.ReplacedUtc"/>, nicht die allgemeine Änderungszeit:
     /// Beschreibung oder Hinweis zu ändern hält ein bewusst ungeprüft gestartetes Deployment nicht an.
     /// </summary>
-    /// <param name="sameSteps">Fortsetzung mitten im Job (nach Neustart ab einem Schritt): dann zählt jeder Ersatz, auch ein
-    /// wieder freigegebener, denn die gemerkte Schrittnummer gehört zur alten Schrittliste.</param>
-    private async Task<BuiltJob> ContinueAsync(Deployment deployment, CancellationToken ct, bool sameSteps = false)
+    /// <exception cref="PackageBusyException">Ein Paket wird gerade geändert oder wurde seit dem Bauen ersetzt: im nächsten Takt erneut.</exception>
+    private async Task<(BuiltJob Built, PackageService.PackagePin Pin)> ContinueAsync(Deployment deployment, CancellationToken ct)
     {
         var packageId = deployment.PackageId ?? throw new InvalidOperationException(L["The package was deleted"]);
+        var builtUtc = DateTime.UtcNow;
         var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var changed = await db.Packages.AsNoTracking()
-            .Where(p => built.PackageIds.Contains(p.Id) && (sameSteps || p.ApprovedUtc == null) && p.ReplacedUtc > deployment.CreatedUtc)
+            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ReplacedUtc > deployment.CreatedUtc)
             .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
-        if (changed is not null && sameSteps)
-            throw new InvalidOperationException(L["The package \"{0}\" was replaced after the deployment started; after the restart it cannot continue with other steps.", changed]);
         if (changed is not null)
             throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
-        return built;
+        // Festhalten bis zum Ende des Laufs; ein Ersatz seit dem Bauen lässt es scheitern, dann baut der nächste Takt neu.
+        return (built, await packages.PinAsync(built.PackageIds, builtUtc, ct: ct));
     }
 
-    private void Launch(Deployment deployment, IReadOnlyList<DeploymentTarget> targets, BuiltJob built, bool checkOnline)
+    /// <param name="pin">Hält die Pakete des Jobs fest, bis der Lauf endet (siehe <see cref="PackageService.PinAsync"/>).</param>
+    private void Launch(Deployment deployment, IReadOnlyList<DeploymentTarget> targets, BuiltJob built, PackageService.PackagePin pin, bool checkOnline)
     {
         var cts = new CancellationTokenSource();
         _runTargets[cts.Token] = [.. targets.Select(t => t.Id)];
         _running[deployment.Id] = cts;
-        _ = Task.Run(() => RunAsync(deployment, targets, built, checkOnline, cts));
+        _ = Task.Run(() => RunAsync(deployment, targets, built, pin, checkOnline, cts));
     }
 
     /// <summary>So lange darf ein abgebrochenes Deployment noch selbst zu Ende kommen, bevor es hart beendet wird.</summary>
@@ -368,18 +367,25 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             }
 
             BuiltJob? built = null;
+            PackageService.PackagePin? pin = null;
             string? failure = null;
             if (ready.Count > 0)
             {
                 try
                 {
-                    built = await ContinueAsync(deployment, ct);
+                    (built, pin) = await ContinueAsync(deployment, ct);
+                }
+                catch (PackageBusyException)
+                {
+                    continue;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
                 {
                     failure = ex.Message;
                 }
             }
+            // Nicht gestartet (z. B. Frist abgelaufen): freigeben; gestartet übernimmt der Lauf das Festhalten.
+            await using var held = pin;
 
             if (expired || failure is not null)
             {
@@ -397,7 +403,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             }
             else if (built is not null)
             {
-                Launch(deployment, ready, built, checkOnline: deployment.RetryOffline);
+                Launch(deployment, ready, built, held!.Take(), checkOnline: deployment.RetryOffline);
                 started += ready.Count;
             }
         }
@@ -467,19 +473,26 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
 
             string? stop = null;
             BuiltJob? built = null;
+            PackageService.PackagePin? pin = null;
             if (failed)
                 stop = L["Stopped after the pilot group: {0} of {1} computers failed", state.Failed, state.Total];
             else
             {
                 try
                 {
-                    built = await ContinueAsync(deployment, ct);
+                    (built, pin) = await ContinueAsync(deployment, ct);
+                }
+                catch (PackageBusyException)
+                {
+                    // Eine Datei wird gerade geändert: der nächste Takt (oder Klick) versucht es erneut.
+                    return 0;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
                 {
                     stop = ex.Message;
                 }
             }
+            await using var held = pin;
 
             var now = DateTime.UtcNow;
             if (stop is not null)
@@ -523,7 +536,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             foreach (var target in rest)
                 (target.Status, target.Error) = (TargetStatus.Queued, null);
             (deployment.PilotReleasedUtc, deployment.RetryUntilUtc) = (now, retryUntil);
-            Launch(deployment, rest, built!, checkOnline: deployment.RetryOffline);
+            Launch(deployment, rest, built!, held!.Take(), checkOnline: deployment.RetryOffline);
             Changed?.Invoke(deploymentId);
             return rest.Count;
         }
@@ -597,9 +610,14 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 continue;
 
             BuiltJob built;
+            PackageService.PackagePin pin;
             try
             {
-                built = await ContinueAsync(deployment, ct, sameSteps: true);
+                (built, pin) = await ContinueAsync(deployment, ct);
+            }
+            catch (PackageBusyException)
+            {
+                continue;
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {
@@ -613,7 +631,27 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 Changed?.Invoke(deployment.Id);
                 continue;
             }
-            Launch(deployment, ready, built, checkOnline: false);
+            await using var held = pin;
+            // Die gemerkte Schrittnummer gehört zu dem Stand, der an das Ziel ging (sein letzter Start). Wurde ein enthaltenes
+            // Paket danach ersetzt, auch wieder freigegeben, passt sie nicht mehr zur neuen Schrittliste.
+            DateTime? replacedUtc;
+            await using (var db = await dbFactory.CreateDbContextAsync(ct))
+                replacedUtc = await db.Packages.AsNoTracking().Where(p => built.PackageIds.Contains(p.Id)).MaxAsync(p => p.ReplacedUtc, ct);
+            var stale = ready.Where(t => replacedUtc > (t.StartedUtc ?? deployment.CreatedUtc)).ToList();
+            if (stale.Count > 0)
+            {
+                var staleIds = stale.Select(t => t.Id).ToList();
+                var failure = L["A package was replaced after this computer's job started; after the restart it cannot continue with other steps."].Value;
+                await UpdateAsync(db => db.DeploymentTargets.Where(t => staleIds.Contains(t.Id) && t.Status == TargetStatus.WaitingReboot && !t.ResumesLocally)
+                    .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TargetStatus.Failed).SetProperty(t => t.Error, failure)
+                        .SetProperty(t => t.FinishedUtc, DateTime.UtcNow)));
+                await CheckFailureLimitAsync(deployment);
+                Changed?.Invoke(deployment.Id);
+                ready = [.. ready.Except(stale)];
+                if (ready.Count == 0)
+                    continue;
+            }
+            Launch(deployment, ready, built, held.Take(), checkOnline: false);
             started += ready.Count;
         }
         return started;
@@ -662,7 +700,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         await db.Deployments.Where(d => d.FinishedUtc == null).ExecuteUpdateAsync(s => s.SetProperty(d => d.FinishedUtc, now), ct);
     }
 
-    private async Task RunAsync(Deployment deployment, IReadOnlyList<DeploymentTarget> targets, BuiltJob built, bool checkOnline, CancellationTokenSource cts)
+    private async Task RunAsync(Deployment deployment, IReadOnlyList<DeploymentTarget> targets, BuiltJob built, PackageService.PackagePin pin, bool checkOnline, CancellationTokenSource cts)
     {
         SemaphoreSlim? own = null;
         try
@@ -679,6 +717,8 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         }
         finally
         {
+            // Zuerst: wer auf das Ende des Laufs wartet (Deployment fertig), darf die Pakete danach ersetzen.
+            await pin.DisposeAsync();
             var abandoned = _abandoned.TryRemove(cts.Token, out _);
             _runTargets.TryRemove(cts.Token, out _);
             // Ein hart beendeter Lauf ist schon abgeschlossen; das Deployment kann inzwischen einen neuen Lauf haben.
@@ -947,9 +987,14 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         foreach (var deployment in waiting.Where(d => !_running.ContainsKey(d.Id)))
         {
             BuiltJob built;
+            PackageService.PackagePin pin;
             try
             {
-                built = await ContinueAsync(deployment, ct);
+                (built, pin) = await ContinueAsync(deployment, ct);
+            }
+            catch (PackageBusyException)
+            {
+                continue;
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {
@@ -961,6 +1006,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 Changed?.Invoke(deployment.Id);
                 continue;
             }
+            await using var held = pin;
             // Nur starten, was in diesem Augenblick noch wartet: ein inzwischen abgebrochenes Ziel bleibt abgebrochen.
             var ready = new List<DeploymentTarget>();
             foreach (var target in deployment.Targets)
@@ -974,7 +1020,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             if (ready.Count == 0)
                 continue;
             // Ist der Rechner inzwischen aus, wartet das Ziel wie jedes andere auf ihn.
-            Launch(deployment, ready, built, checkOnline: true);
+            Launch(deployment, ready, built, held.Take(), checkOnline: true);
             started += ready.Count;
         }
         return started;

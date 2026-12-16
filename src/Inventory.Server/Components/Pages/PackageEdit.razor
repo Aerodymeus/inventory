@@ -495,14 +495,16 @@
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
         // Dieselbe Regel wie beim Bearbeiten eines Schritts: Schritte mit Zugangsdaten setzt nur ein Administrator (wieder) ein.
-        if (PackageService.ReplacedSteps(_package!).Any(StoredCredentials.Uses) && !await Access.DemandAdminAsync())
+        // Geprüft ist genau diese Kopie; ist es beim Zurückholen eine andere, lehnt der Dienst ab.
+        var snapshot = _package!.ReplacedDefinition;
+        if (PackageService.ReplacedSteps(_package).Any(StoredCredentials.Uses) && !await Access.DemandAdminAsync())
             return;
         if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded.", _package!.Name],
                 yesText: L["Restore"], cancelText: L["Cancel"]) != true)
             return;
         try
         {
-            if (await PackageService.UndoReplaceAsync(Id))
+            if (await PackageService.UndoReplaceAsync(Id, snapshot))
                 await Audit.LogAsync(L["Package import undone"], _package.Name);
         }
         catch (InvalidOperationException ex)

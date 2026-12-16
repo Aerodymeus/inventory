@@ -90,22 +90,64 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         return new FileChange(this, id, writer) { Revoke = revokeFirst };
     }
 
+    /// <summary>Pakete in laufenden Jobs (aus dem gebauten Job, nicht dem aktuellen Geflecht), mit Anzahl; unter <see cref="ApprovalLock"/>.</summary>
+    private readonly Dictionary<int, int> InUse = [];
+
     /// <summary>
-    /// Legt ein Deployment an (<paramref name="save"/>), solange keine Dateien der enthaltenen Pakete geschrieben werden. Unter
-    /// derselben Sperre wie <see cref="BeginFileChangeAsync"/>: ein Ersetzen, das sich danach anmeldet, sieht die neuen Ziele.
+    /// Hält die Pakete eines gebauten Jobs fest, bis sein Lauf endet: solange ersetzt kein Import sie. Unter derselben Sperre,
+    /// unter der sich Dateiänderungen anmelden: entweder sieht ein Ersatz danach das Festhalten, oder dieser Aufruf sieht die
+    /// laufende Änderung bzw. einen Ersatz seit <paramref name="builtUtc"/> und lehnt mit <see cref="PackageBusyException"/> ab.
     /// </summary>
-    public async Task AdmitAsync(IReadOnlyCollection<int> packageIds, Func<Task> save, CancellationToken ct = default)
+    /// <param name="save">Läuft unter der Sperre vor dem Festhalten, z. B. das Anlegen des Deployments.</param>
+    public async Task<PackagePin> PinAsync(IReadOnlyCollection<int> packageIds, DateTime builtUtc, Func<Task>? save = null, CancellationToken ct = default)
     {
         await ApprovalLock.WaitAsync(ct);
         try
         {
             if (packageIds.Any(FilesChanging.ContainsKey))
-                throw new InvalidOperationException(L["Files of this package are being changed; start the deployment afterwards."]);
-            await save();
+                throw new PackageBusyException(L["Files of this package are being changed; start the deployment afterwards."]);
+            await using (var db = await dbFactory.CreateDbContextAsync(ct))
+                if (await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && p.ReplacedUtc > builtUtc, ct))
+                    throw new PackageBusyException(L["The package was replaced while the deployment was being prepared; start it again."]);
+            if (save is not null)
+                await save();
+            foreach (var id in packageIds)
+                InUse[id] = InUse.GetValueOrDefault(id) + 1;
+            return new PackagePin(this, packageIds);
         }
         finally
         {
             ApprovalLock.Release();
+        }
+    }
+
+    private async Task UnpinAsync(IReadOnlyCollection<int> packageIds)
+    {
+        await ApprovalLock.WaitAsync();
+        foreach (var id in packageIds)
+            if (InUse[id] == 1)
+                InUse.Remove(id);
+            else
+                InUse[id]--;
+        ApprovalLock.Release();
+    }
+
+    /// <summary>Festgehaltene Pakete aus <see cref="PinAsync"/>; DisposeAsync gibt sie frei (einmal).</summary>
+    public sealed class PackagePin : IAsyncDisposable
+    {
+        private PackageService? _service;
+        private readonly IReadOnlyCollection<int> _ids;
+
+        internal PackagePin(PackageService service, IReadOnlyCollection<int> ids) => (_service, _ids) = (service, ids);
+
+        /// <summary>Übergibt das Festhalten an einen neuen Besitzer (z. B. den gestarteten Lauf); dieses Objekt gibt dann nichts mehr frei.</summary>
+        internal PackagePin Take() =>
+            Interlocked.Exchange(ref _service, null) is { } service ? new PackagePin(service, _ids) : throw new ObjectDisposedException(nameof(PackagePin));
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _service, null) is { } service)
+                await service.UnpinAsync(_ids);
         }
     }
 
@@ -346,15 +388,20 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             foreach (var nested in draft.Steps.Select(s => s.NestedPackageId).OfType<int>())
                 if (nested == id || await ContainsAsync(db, nested, id, MaxNestingDepth, ct))
                     throw new InvalidOperationException(L["This package would then contain itself."]);
-            // Laufende Ziele holen die Dateien direkt aus dem Paketordner; ein Ersatz mittendrin mischte alte und neue.
-            // Wartende Ziele bauen den Job neu und halten bei einem ungeprüften Ersatz an (DeploymentService.ContinueAsync).
-            // shortcut: ein Deployment, das erst nach dieser Prüfung startet, sieht das Kopieren noch; bei Bedarf Dateien je Stand versionieren.
-            var running = await db.Deployments.Where(d => d.FinishedUtc == null && d.PackageId != null
-                    && d.Targets.Any(t => t.Status == TargetStatus.Queued || t.Status == TargetStatus.Running))
-                .Select(d => d.PackageId!.Value).Distinct().ToListAsync(ct);
-            foreach (var root in running)
-                if (await ContainsAsync(db, root, id, MaxNestingDepth, ct))
-                    throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
+            // Laufende Jobs holen die Dateien direkt aus dem Paketordner; ein Ersatz mittendrin mischte alte und neue. Wartende
+            // Ziele bauen den Job neu und halten bei einem ungeprüften Ersatz an (DeploymentService.ContinueAsync).
+            bool inUse;
+            await ApprovalLock.WaitAsync(ct);
+            try
+            {
+                inUse = InUse.ContainsKey(id);
+            }
+            finally
+            {
+                ApprovalLock.Release();
+            }
+            if (inUse)
+                throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
 
             package.ReplacedDefinition ??= JsonSerializer.Serialize(new Snapshot(package.Version, package.Description, package.Folder,
                 [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
@@ -392,7 +439,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// </summary>
     /// <returns>false, wenn es keine Schattenkopie gibt.</returns>
     /// <exception cref="InvalidOperationException">Der alte Stand ergäbe einen Kreis.</exception>
-    public async Task<bool> UndoReplaceAsync(int id, CancellationToken ct = default)
+    /// <param name="expectedSnapshot">Die Schattenkopie, die der Aufrufer geprüft hat (z. B. auf Zugangsdaten); eine andere wird nicht zurückgeholt.</param>
+    public async Task<bool> UndoReplaceAsync(int id, string? expectedSnapshot = null, CancellationToken ct = default)
     {
         // Wie ein Import: eine laufende Freigabe endet vorher, eine spätere wartet, und ein noch kopierender Import ist erst fertig.
         // Ohne Aufheben vorab: ohne Kopie ändert sich nichts, mit ihr hebt das Speichern unten die Freigabe auf.
@@ -405,6 +453,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
                 ?? throw new KeyNotFoundException(L["Package {0} not found", id]);
             if (package.ReplacedDefinition is null || JsonSerializer.Deserialize<Snapshot>(package.ReplacedDefinition) is not { } old)
                 return false;
+            if (expectedSnapshot is not null && expectedSnapshot != package.ReplacedDefinition)
+                throw new InvalidOperationException(L["The previous version has changed meanwhile; check it again before restoring."]);
             var existing = await db.Packages.Select(p => p.Id).ToHashSetAsync(ct);
             // Seit dem Ersetzen kann ein anderes Paket dieses eingebettet haben; dieselbe Prüfung wie beim Bearbeiten.
             foreach (var target in old.Steps.Select(s => s.NestedPackageId).OfType<int>().Concat(old.Dependencies).Where(existing.Contains).Distinct())
@@ -803,3 +853,6 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         }
     }
 }
+
+/// <summary>Ein Paket des Jobs wird gerade geändert oder wurde seit dem Bauen ersetzt: später erneut versuchen.</summary>
+public sealed class PackageBusyException(string message) : InvalidOperationException(message);

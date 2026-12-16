@@ -714,30 +714,57 @@ public sealed class PackageTests : IDisposable
         }
     }
 
-    /// <summary>Laufende Ziele lesen die Dateien des Pakets (auch eines eingebetteten); ersetzt wird erst danach.</summary>
+    /// <summary>
+    /// Ein laufender Job hält die Pakete fest, die er gebaut hat; ersetzt wird erst danach. Maßgeblich ist der gebaute Job,
+    /// nicht das aktuelle Geflecht oder der Stand des Deployments in der Datenbank.
+    /// </summary>
     [Fact]
-    public async Task A_package_in_a_running_deployment_is_not_replaced()
+    public async Task A_package_in_a_running_job_is_not_replaced()
     {
         var inner = await _packages.SaveAsync(null, "Innen", null, null);
         await _packages.SaveStepAsync(inner.Id, null, Command("innen"), null);
         var outer = await _packages.SaveAsync(null, "Außen", null, null);
         await _packages.SaveStepAsync(outer.Id, null, Command("innen"), inner.Id);
-        var computer = (await _computers.ImportAsync("PC1"))[0];
-        int deploymentId;
-        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
+        var built = await _packages.BuildJobAsync(outer.Id);
+        Assert.Contains(inner.Id, built.PackageIds);
+        var draft = new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] };
+
+        await using (await _packages.PinAsync(built.PackageIds, DateTime.UtcNow))
         {
-            var deployment = new Deployment { PackageId = outer.Id, PackageName = "Außen", Targets = [new DeploymentTarget { ComputerId = computer.Id, ComputerName = "PC1", Status = TargetStatus.Running }] };
-            db.Deployments.Add(deployment);
-            await db.SaveChangesAsync();
-            deploymentId = deployment.Id;
+            // Das Geflecht ändert sich danach: der laufende Job behält trotzdem die gebauten Pakete.
+            await _packages.SetDependenciesAsync(outer.Id, []);
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ReplaceAsync(inner.Id, draft));
+            Assert.Contains("being deployed right now", refused.Message);
         }
+        await _packages.ReplaceAsync(inner.Id, draft);
+    }
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ReplaceAsync(inner.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] }));
-        Assert.Contains("being deployed right now", refused.Message);
+    /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>
+    [Fact]
+    public async Task A_job_built_before_a_replacement_is_not_pinned()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        var builtUtc = DateTime.UtcNow;
+        await _packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+        await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc));
+        await using (await _packages.PinAsync([package.Id], DateTime.UtcNow)) { }
+    }
 
-        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
-            await db.DeploymentTargets.Where(t => t.DeploymentId == deploymentId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TargetStatus.Succeeded));
-        await _packages.ReplaceAsync(inner.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+    /// <summary>Wiederhergestellt wird nur die Kopie, die der Aufrufer geprüft hat.</summary>
+    [Fact]
+    public async Task Restoring_refuses_a_shadow_copy_other_than_the_checked_one()
+    {
+        var package = await _packages.SaveAsync(null, "Viewer", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        await _packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+        var checkedCopy = (await _packages.GetAsync(package.Id))!.ReplacedDefinition;
+        await _packages.ApproveAsync(package.Id, "admin");
+        await _packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neuer") }] });
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.UndoReplaceAsync(package.Id, checkedCopy));
+        Assert.Contains("changed meanwhile", refused.Message);
+        Assert.True(await _packages.UndoReplaceAsync(package.Id, (await _packages.GetAsync(package.Id))!.ReplacedDefinition));
     }
 
     /// <summary>Während Dateien eines enthaltenen Pakets geschrieben werden, startet kein Deployment: es bekäme alte Schritte mit neuen Dateien.</summary>
@@ -749,7 +776,7 @@ public sealed class PackageTests : IDisposable
         var computer = (await _computers.ImportAsync("PC1"))[0];
         await using (await _packages.BeginFileChangeAsync(package.Id))
         {
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateDeployments(new SimulatedTransport(TransportKind.SmbService)).StartAsync(package.Id, [computer.Id], scanAfter: false));
+            var refused = await Assert.ThrowsAsync<PackageBusyException>(() => CreateDeployments(new SimulatedTransport(TransportKind.SmbService)).StartAsync(package.Id, [computer.Id], scanAfter: false));
             Assert.Contains("being changed", refused.Message);
         }
     }

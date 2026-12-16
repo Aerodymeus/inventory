@@ -305,6 +305,33 @@ public sealed class LocalResumeTests : IDisposable
         Assert.Contains("cannot continue with other steps", failed.Error);
     }
 
+    /// <summary>Hat das Ziel den ersetzten Stand selbst bekommen (Start nach dem Ersatz), gehört die Schrittnummer zu ihm: es geht weiter.</summary>
+    [Fact]
+    public async Task A_reboot_continuation_of_the_replacement_it_started_goes_on()
+    {
+        var packages = new PackageService(_db, new PackageRepository(_repoDir));
+        var deployments = new DeploymentService(_db, packages,
+            new RemoteJobService([new LostAgentTransport()], _computers, new CredentialService(_db, new ReversingProtector()), new SettingsService(_db)),
+            new InventoryStore(_db), new SimulatedHostProbe());
+        var package = await packages.SaveAsync(null, "Two parts", null, null);
+        await packages.SaveStepAsync(package.Id, null, new JobStep { Name = "reboot", Type = StepType.Reboot, Seconds = 30 }, null);
+        await packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = new JobStep { Name = "reboot", Type = StepType.Reboot, Seconds = 30 } }, new PackageStep { Definition = new JobStep { Name = "D", Type = StepType.Command, Script = "echo d" } }] });
+        await packages.ApproveAsync(package.Id, "admin");
+        var computer = (await _computers.ImportAsync("pc-01")).Single();
+        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
+        {
+            var target = new DeploymentTarget
+            {
+                ComputerId = computer.Id, ComputerName = computer.Name, Status = TargetStatus.WaitingReboot, ResumeFromStep = 1,
+                RebootUtc = DateTime.UtcNow, BootTimeUtc = FirstBoot, StartedUtc = DateTime.UtcNow, Steps = [Step(0, "reboot")],
+            };
+            db.Deployments.Add(new Deployment { PackageId = package.Id, PackageName = "Two parts", CreatedUtc = DateTime.UtcNow.AddMinutes(-5), Targets = [target] });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, await deployments.ResumeRebootedAsync());
+    }
+
     [Fact]
     public async Task A_target_that_is_still_being_saved_asks_the_agent_to_retry()
     {

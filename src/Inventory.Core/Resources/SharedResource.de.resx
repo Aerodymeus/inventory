@@ -12167,13 +12167,16 @@
   <data name="The package is being deployed right now; replace it when the running deployments are done." xml:space="preserve">
     <value>Das Paket wird gerade verteilt; ersetzen Sie es, wenn die laufenden Deployments fertig sind.</value>
   </data>
-  <data name="The package &quot;{0}&quot; was replaced after the deployment started; after the restart it cannot continue with other steps." xml:space="preserve">
-    <value>Das Paket "{0}" wurde nach dem Start des Deployments ersetzt; nach dem Neustart kann es nicht mit anderen Schritten fortgesetzt werden.</value>
-  </data>
   <data name="The package was replaced while the deployment was being prepared; start it again." xml:space="preserve">
     <value>Das Paket wurde ersetzt, während das Deployment vorbereitet wurde; bitte erneut starten.</value>
   </data>
   <data name="Files of this package are being changed; start the deployment afterwards." xml:space="preserve">
     <value>Dateien dieses Pakets werden gerade geändert; das Deployment danach starten.</value>
+  </data>
+  <data name="A package was replaced after this computer's job started; after the restart it cannot continue with other steps." xml:space="preserve">
+    <value>Ein Paket wurde nach dem Start des Jobs auf diesem Rechner ersetzt; nach dem Neustart kann er nicht mit anderen Schritten fortgesetzt werden.</value>
+  </data>
+  <data name="The previous version has changed meanwhile; check it again before restoring." xml:space="preserve">
+    <value>Die vorige Version hat sich inzwischen geändert; vor dem Wiederherstellen erneut prüfen.</value>
   </data>
 </root>
