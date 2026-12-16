@@ -90,6 +90,25 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         return new FileChange(this, id, writer) { Revoke = revokeFirst };
     }
 
+    /// <summary>
+    /// Legt ein Deployment an (<paramref name="save"/>), solange keine Dateien der enthaltenen Pakete geschrieben werden. Unter
+    /// derselben Sperre wie <see cref="BeginFileChangeAsync"/>: ein Ersetzen, das sich danach anmeldet, sieht die neuen Ziele.
+    /// </summary>
+    public async Task AdmitAsync(IReadOnlyCollection<int> packageIds, Func<Task> save, CancellationToken ct = default)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            if (packageIds.Any(FilesChanging.ContainsKey))
+                throw new InvalidOperationException(L["Files of this package are being changed; start the deployment afterwards."]);
+            await save();
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+    }
+
     private async Task EndFileChangeAsync(int id)
     {
         await ApprovalLock.WaitAsync();
@@ -275,8 +294,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             throw new InvalidOperationException(L["The package contains no steps."]);
         package.ApprovedBy = user;
         package.ApprovedUtc = DateTime.UtcNow;
+        // ReplacedUtc bleibt: eine Fortsetzung nach Neustart erkennt daran auch einen wieder freigegebenen Ersatz.
         package.ReplacedDefinition = null;
-        package.ReplacedUtc = null;
         await db.SaveChangesAsync(ct);
     }
 
@@ -296,13 +315,17 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         var now = DateTime.UtcNow;
         return await db.Packages.Where(p => p.Id == id && p.ModifiedUtc == reviewedModifiedUtc)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.ApprovedBy, user).SetProperty(p => p.ApprovedUtc, now)
-                .SetProperty(p => p.ReplacedDefinition, (string?)null).SetProperty(p => p.ReplacedUtc, (DateTime?)null), ct) == 1;
+                .SetProperty(p => p.ReplacedDefinition, (string?)null), ct) == 1;
     }
 
     private sealed record Snapshot(string? Version, string? Description, string? Folder, List<SnapshotStep> Steps, List<int> Dependencies,
         StepConditions? Detection, bool VerifyAfterInstall, bool AskUser, int MaxDeferrals, int DeferMinutes, string? ApprovedBy, DateTime? ApprovedUtc);
 
     private sealed record SnapshotStep(int? NestedPackageId, JobStep Definition);
+
+    /// <summary>Schritte, die <see cref="UndoReplaceAsync"/> zurückholen würde; leer ohne Schattenkopie.</summary>
+    public static List<JobStep> ReplacedSteps(Package package) =>
+        package.ReplacedDefinition is { } json && JsonSerializer.Deserialize<Snapshot>(json) is { } old ? [.. old.Steps.Select(s => s.Definition)] : [];
 
     /// <summary>
     /// Ersetzt Version, Beschreibung, Ordner, Schritte und Erkennung durch die von <paramref name="draft"/> (Import). Der vorige
@@ -371,6 +394,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// <exception cref="InvalidOperationException">Der alte Stand ergäbe einen Kreis.</exception>
     public async Task<bool> UndoReplaceAsync(int id, CancellationToken ct = default)
     {
+        // Wie ein Import: eine laufende Freigabe endet vorher, eine spätere wartet, und ein noch kopierender Import ist erst fertig.
+        // Ohne Aufheben vorab: ohne Kopie ändert sich nichts, mit ihr hebt das Speichern unten die Freigabe auf.
+        await using var change = await BeginFileChangeAsync(id, ct, revokeFirst: false);
         await GraphLock.WaitAsync(ct);
         try
         {

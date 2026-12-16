@@ -216,12 +216,23 @@ public static class PdqDatabaseReader
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            // Je Spalte vor dem Behalten zählen: eine Zeile aus vielen großen Spalten überschritte die Grenze sonst erst als Ganzes.
+            // Eine einzelne Spalte ist durch MaxValueLength begrenzt (RequireTables).
+            budget.Take(1, 0);
             var row = new XElement("Row");
             for (var i = 0; i < reader.FieldCount; i++)
-                row.Add(reader.IsDBNull(i)
-                    ? new XElement(reader.GetName(i), new XAttribute("value", "null"))
-                    : new XElement(reader.GetName(i), Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)));
-            budget.Take(1, Chars(row));
+            {
+                var name = reader.GetName(i);
+                if (reader.IsDBNull(i))
+                {
+                    budget.Take(0, name.Length);
+                    row.Add(new XElement(name, new XAttribute("value", "null")));
+                    continue;
+                }
+                var value = Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                budget.Take(0, name.Length + value.Length);
+                row.Add(new XElement(name, value));
+            }
             yield return row;
         }
     }

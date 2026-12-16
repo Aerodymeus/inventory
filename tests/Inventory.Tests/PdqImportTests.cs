@@ -916,13 +916,22 @@ public class PdqImportTests
         Assert.Contains(item.Warnings, w => w.Contains("parameters refer to other files on the share"));
     }
 
+    /// <summary>Ein Installer namens pdq.cmd wird nicht vom Wrapper überschrieben, der ihn aufruft.</summary>
+    [Fact]
+    public void A_staged_file_named_like_the_wrapper_is_not_overwritten()
+    {
+        var script = One(Install(@"\\other\share\pdq.cmd").Replace("<MsiOperation>", @"<Files>\\other\share\x.ini</Files><MsiOperation>")).Package.Steps[0].Definition.Script;
+        Assert.Contains("'call \"pdq.cmd\"'", script);
+        Assert.DoesNotContain("Join-Path $dir 'pdq.cmd'", script);
+    }
+
     /// <summary>%~dp0 zeigt auf den Ordner des Schritts, in dem auch die Zusatzdateien liegen.</summary>
     [Fact]
     public void Batch_files_and_additional_files_share_a_folder()
     {
         var script = Step($"""<CommandStep><Command>call "%~dp0helper.cmd"</Command><Files>{Repository}\helper.cmd</Files><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>""").Script;
         Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\helper.cmd' -Destination $dir", script);
-        Assert.Contains("$script = Join-Path $dir 'pdq.cmd'", script);
+        Assert.Contains("$script = Join-Path $dir ('pdq-' + [guid]::NewGuid().ToString('N') + '.cmd')", script);
         Assert.Contains("Push-Location -LiteralPath $dir", script);
     }
 

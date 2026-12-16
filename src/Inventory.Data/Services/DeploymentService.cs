@@ -216,8 +216,15 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                     ? new DeploymentTarget { ComputerId = c.Id, ComputerName = c.Name, Status = TargetStatus.Queued, Pilot = pilot.Count > 0 }
                     : new DeploymentTarget { ComputerId = c.Id, ComputerName = c.Name, Status = TargetStatus.WaitingPilot }).ToList(),
             };
-            db.Deployments.Add(deployment);
-            await db.SaveChangesAsync(ct);
+            // Unter derselben Sperre, unter der ein Import seine Dateiänderung anmeldet: entweder sieht er danach die wartenden
+            // Ziele und ersetzt nicht, oder dieser Start sieht die laufende Änderung bzw. den Ersatz seit dem Zusammenstellen.
+            await packages.AdmitAsync(built.PackageIds, async () =>
+            {
+                if (await db.Packages.AnyAsync(p => built.PackageIds.Contains(p.Id) && p.ReplacedUtc > startedUtc, ct))
+                    throw new InvalidOperationException(L["The package was replaced while the deployment was being prepared; start it again."]);
+                db.Deployments.Add(deployment);
+                await db.SaveChangesAsync(ct);
+            }, ct);
         }
 
         Launch(deployment, [.. deployment.Targets.Where(t => t.Status == TargetStatus.Queued)], built, checkOnline: retryOffline);
@@ -248,14 +255,18 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
     /// läuft dieser ungeprüfte Stand nicht. Maßgeblich ist <see cref="Package.ReplacedUtc"/>, nicht die allgemeine Änderungszeit:
     /// Beschreibung oder Hinweis zu ändern hält ein bewusst ungeprüft gestartetes Deployment nicht an.
     /// </summary>
-    private async Task<BuiltJob> ContinueAsync(Deployment deployment, CancellationToken ct)
+    /// <param name="sameSteps">Fortsetzung mitten im Job (nach Neustart ab einem Schritt): dann zählt jeder Ersatz, auch ein
+    /// wieder freigegebener, denn die gemerkte Schrittnummer gehört zur alten Schrittliste.</param>
+    private async Task<BuiltJob> ContinueAsync(Deployment deployment, CancellationToken ct, bool sameSteps = false)
     {
         var packageId = deployment.PackageId ?? throw new InvalidOperationException(L["The package was deleted"]);
         var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var changed = await db.Packages.AsNoTracking()
-            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ReplacedUtc > deployment.CreatedUtc)
+            .Where(p => built.PackageIds.Contains(p.Id) && (sameSteps || p.ApprovedUtc == null) && p.ReplacedUtc > deployment.CreatedUtc)
             .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
+        if (changed is not null && sameSteps)
+            throw new InvalidOperationException(L["The package \"{0}\" was replaced after the deployment started; after the restart it cannot continue with other steps.", changed]);
         if (changed is not null)
             throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
         return built;
@@ -588,7 +599,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             BuiltJob built;
             try
             {
-                built = await ContinueAsync(deployment, ct);
+                built = await ContinueAsync(deployment, ct, sameSteps: true);
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {

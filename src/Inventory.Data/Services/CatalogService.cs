@@ -261,18 +261,24 @@ public sealed class CatalogService(IDbContextFactory<InventoryDbContext> dbFacto
         await _lock.WaitAsync(ct);
         try
         {
-            var package = await packages.GetAsync(packageId, ct);
-            var entry = Find(package?.CatalogId);
-            if (package is null || entry is null || VersionComparer.Compare(package.Version, entry.Version) >= 0)
-                return false;
-
-            var previous = package.Version;
-            var oldFiles = packages.Repository.List(packageId).Select(f => f.RelativePath).ToList();
-            // Erst die Freigabe zurückziehen, dann den Inhalt ändern – auch wenn weiter unten kein Schritt angepasst wird. Die
-            // Sperre hält Hochladen und PDQ-Import fern, bis Dateien, Schritt und Version zusammenpassen.
+            // Erst die Sperre ohne Aufheben, dann Paket und Dateien neu lesen: ein Hochladen, das vorher dran war, ist so im
+            // gelesenen Stand (und hat die Freigabe schon aufgehoben) und wird nicht mit freigegeben. Die Sperre hält Hochladen
+            // und PDQ-Import fern, bis Dateien, Schritt und Version zusammenpassen.
+            Package package;
+            CatalogEntry entry;
+            string? previous;
             DateTime updatedUtc;
-            await using (var change = await packages.BeginFileChangeAsync(packageId, ct))
+            await using (var change = await packages.BeginFileChangeAsync(packageId, ct, revokeFirst: false))
             {
+                var current = await packages.GetAsync(packageId, ct);
+                var found = Find(current?.CatalogId);
+                if (current is null || found is null || VersionComparer.Compare(current.Version, found.Version) >= 0)
+                    return false;
+                (package, entry, previous) = (current, found, current.Version);
+                var oldFiles = packages.Repository.List(packageId).Select(f => f.RelativePath).ToList();
+                // Erst die Freigabe zurückziehen, dann den Inhalt ändern – auch wenn weiter unten kein Schritt angepasst wird.
+                await packages.RevokeApprovalAsync(packageId, ct);
+                change.Revoke = true;
                 await DownloadCuratedAsync(packageId, entry, ct);
 
                 // Den Schritt anpassen, der bisher das alte Setup installiert hat; eigene Zusatzschritte bleiben erhalten.

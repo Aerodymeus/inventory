@@ -437,7 +437,8 @@ public static class PdqImporter
         + "New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null\r\n"
         + "try {\r\n"
         + string.Concat(files.Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination $dir -Force -ErrorAction Stop\r\n"))
-        + $"$script = Join-Path $dir '{name}'\r\n"
+        // Eigener Name je Lauf: eine mitkopierte Datei namens pdq.cmd würde sonst überschrieben, und der Wrapper riefe sich selbst auf.
+        + $"$script = Join-Path $dir ('pdq-' + [guid]::NewGuid().ToString('N') + '{System.IO.Path.GetExtension(name)}')\r\n"
         // Als Literal in einfachen Anführungszeichen, nicht als Here-String: ein '@ am Zeilenanfang im Inhalt beendete diesen sonst.
         + $"[IO.File]::WriteAllText($script, {Quote(content.Replace("\r\n", "\n").Replace("\n", "\r\n"))}, {encoding})\r\n"
         + "Push-Location -LiteralPath $dir\r\n"

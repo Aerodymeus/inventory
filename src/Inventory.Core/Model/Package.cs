@@ -68,6 +68,7 @@ public class Package
     /// wiederherstellen und verschwindet mit ihr. null = nichts zum Zurücknehmen.
     /// </summary>
     public string? ReplacedDefinition { get; set; }
+    /// <summary>Letztes Ersetzen oder Wiederherstellen; bleibt nach der Freigabe, damit Fortsetzungen den Wechsel erkennen.</summary>
     public DateTime? ReplacedUtc { get; set; }
 
     /// <summary>

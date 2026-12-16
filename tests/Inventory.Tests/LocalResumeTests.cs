@@ -272,6 +272,39 @@ public sealed class LocalResumeTests : IDisposable
         Assert.Equal(["reboot", "after"], done.Steps.Select(s => s.Name));
     }
 
+    /// <summary>Nach einem Neustart setzt der Server ab einer Schrittnummer fort; nach einem Ersatz, auch einem freigegebenen, passt sie nicht mehr.</summary>
+    [Fact]
+    public async Task A_reboot_continuation_does_not_run_a_replaced_step_list()
+    {
+        var packages = new PackageService(_db, new PackageRepository(_repoDir));
+        var deployments = new DeploymentService(_db, packages,
+            new RemoteJobService([new LostAgentTransport()], _computers, new CredentialService(_db, new ReversingProtector()), new SettingsService(_db)),
+            new InventoryStore(_db), new SimulatedHostProbe());
+        var package = await packages.SaveAsync(null, "Two parts", null, null);
+        await packages.SaveStepAsync(package.Id, null, new JobStep { Name = "reboot", Type = StepType.Reboot, Seconds = 30 }, null);
+        await packages.SaveStepAsync(package.Id, null, new JobStep { Name = "after", Type = StepType.Command, Script = "echo ok" }, null);
+        var computer = (await _computers.ImportAsync("pc-01")).Single();
+        int targetId;
+        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
+        {
+            var target = new DeploymentTarget
+            {
+                ComputerId = computer.Id, ComputerName = computer.Name, Status = TargetStatus.WaitingReboot, ResumeFromStep = 1,
+                RebootUtc = DateTime.UtcNow, BootTimeUtc = FirstBoot, Steps = [Step(0, "reboot")],
+            };
+            db.Deployments.Add(new Deployment { PackageId = package.Id, PackageName = "Two parts", CreatedUtc = DateTime.UtcNow.AddMinutes(-5), Targets = [target] });
+            await db.SaveChangesAsync();
+            targetId = target.Id;
+        }
+        await packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = new JobStep { Name = "C", Type = StepType.Command, Script = "echo c" } }, new PackageStep { Definition = new JobStep { Name = "D", Type = StepType.Command, Script = "echo d" } }] });
+        await packages.ApproveAsync(package.Id, "admin");
+
+        await deployments.ResumeRebootedAsync();
+        var failed = await LoadAsync(targetId);
+        Assert.Equal(TargetStatus.Failed, failed.Status);
+        Assert.Contains("cannot continue with other steps", failed.Error);
+    }
+
     [Fact]
     public async Task A_target_that_is_still_being_saved_asks_the_agent_to_retry()
     {

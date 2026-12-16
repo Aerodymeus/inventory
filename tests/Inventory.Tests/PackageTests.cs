@@ -740,6 +740,37 @@ public sealed class PackageTests : IDisposable
         await _packages.ReplaceAsync(inner.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
     }
 
+    /// <summary>Während Dateien eines enthaltenen Pakets geschrieben werden, startet kein Deployment: es bekäme alte Schritte mit neuen Dateien.</summary>
+    [Fact]
+    public async Task A_deployment_does_not_start_while_files_of_its_package_change()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("x"), null);
+        var computer = (await _computers.ImportAsync("PC1"))[0];
+        await using (await _packages.BeginFileChangeAsync(package.Id))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateDeployments(new SimulatedTransport(TransportKind.SmbService)).StartAsync(package.Id, [computer.Id], scanAfter: false));
+            Assert.Contains("being changed", refused.Message);
+        }
+    }
+
+    /// <summary>Wiederherstellen wartet auf einen Import, der noch Dateien kopiert.</summary>
+    [Fact]
+    public async Task Restoring_waits_for_a_running_file_change()
+    {
+        var package = await _packages.SaveAsync(null, "Viewer", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        await _packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+        Task<bool> undo;
+        await using (await _packages.BeginFileChangeAsync(package.Id))
+        {
+            undo = _packages.UndoReplaceAsync(package.Id);
+            await Task.Delay(200);
+            Assert.False(undo.IsCompleted);
+        }
+        Assert.True(await undo);
+    }
+
     [Fact]
     public async Task Replacing_keeps_a_shadow_copy_that_can_be_restored_until_the_next_approval()
     {
@@ -773,7 +804,8 @@ public sealed class PackageTests : IDisposable
         await _packages.ReplaceAsync(package.Id, new Package { Name = "egal", Steps = [new PackageStep { Definition = Command("neu") }] });
         await _packages.ApproveAsync(package.Id, "admin");
         Assert.Null((await _packages.GetAsync(package.Id))!.ReplacedDefinition);
-        Assert.Null((await _packages.GetAsync(package.Id))!.ReplacedUtc);
+        // Die Zeit des Ersetzens bleibt: Fortsetzungen nach Neustart brauchen sie auch nach der Freigabe.
+        Assert.NotNull((await _packages.GetAsync(package.Id))!.ReplacedUtc);
         Assert.False(await _packages.UndoReplaceAsync(package.Id));
     }
 

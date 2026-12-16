@@ -381,9 +381,12 @@
         _deferMinutes = Fresh(_deferMinutes, was?.DeferMinutes ?? 0, _package.DeferMinutes);
         if (was is null || (JobJson.Serialize(_detection) == was.Value.Detection && _verify == was.Value.Verify))
             LoadDetection();
-        _shown = (_package.Name, _package.Version, _package.Description, _package.Folder, _package.AskUser, _package.MaxDeferrals, _package.DeferMinutes,
-            JobJson.Serialize(_package.Detection ?? new StepConditions()), _package.VerifyAfterInstall);
+        Remember();
     }
+
+    private void Remember() =>
+        _shown = (_package!.Name, _package.Version, _package.Description, _package.Folder, _package.AskUser, _package.MaxDeferrals, _package.DeferMinutes,
+            JobJson.Serialize(_package.Detection ?? new StepConditions()), _package.VerifyAfterInstall);
 
     private async Task ReloadAsync()
     {
@@ -406,6 +409,8 @@
         await Audit.LogAsync(L["Package user notice changed"], $"{_package!.Name}: {(_askUser ? L["{0} postponements, {1} minutes each", _maxDeferrals, _deferMinutes] : L["off"])}");
         Snackbar.Add(L["Saved."], Severity.Success);
         await ReloadAsync();
+        (_askUser, _maxDeferrals, _deferMinutes) = (_package!.AskUser, _package.MaxDeferrals, _package.DeferMinutes);
+        Remember();
     }
 
     private async Task AddDependencyAsync(int? requiredId)
@@ -447,6 +452,9 @@
             await Audit.LogAsync(L["Package changed"], before == after ? after : $"{before} → {after}");
             Snackbar.Add(L["Saved."], Severity.Success);
             await ReloadAsync();
+            // Gespeichert wird bereinigt (getrimmt, "/" → "\"): die Felder zeigen diesen Stand, sonst gälten sie als ungespeichert.
+            (_name, _version, _description, _folder) = (_package!.Name, _package.Version, _package.Description, _package.Folder);
+            Remember();
         }
         catch (Microsoft.EntityFrameworkCore.DbUpdateException)
         {
@@ -485,6 +493,9 @@
     private async Task UndoReplaceAsync()
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
+            return;
+        // Dieselbe Regel wie beim Bearbeiten eines Schritts: Schritte mit Zugangsdaten setzt nur ein Administrator (wieder) ein.
+        if (PackageService.ReplacedSteps(_package!).Any(StoredCredentials.Uses) && !await Access.DemandAdminAsync())
             return;
         if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded.", _package!.Name],
                 yesText: L["Restore"], cancelText: L["Cancel"]) != true)
@@ -528,6 +539,7 @@
         Snackbar.Add(L["Saved."], Severity.Success);
         await ReloadAsync();
         LoadDetection();
+        Remember();
     }
 
     /// <summary>Gegenstück zum Paket: entfernt das Programm, das die Erkennung beschreibt.</summary>
