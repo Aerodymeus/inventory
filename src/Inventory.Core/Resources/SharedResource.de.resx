@@ -11963,8 +11963,8 @@
   <data name="&quot;{0}&quot;: still started from the share; this kind of installer is not copied." xml:space="preserve">
     <value>„{0}“: startet weiter von der Freigabe; diese Art Installer wird nicht kopiert.</value>
   </data>
-  <data name="{0}: {1} could not be copied: {2}" xml:space="preserve">
-    <value>{0}: {1} ließ sich nicht kopieren: {2}</value>
+  <data name="{0}: {1} could not be copied and is missing in the package: {2}" xml:space="preserve">
+    <value>{0}: {1} konnte nicht kopiert werden und fehlt im Paket: {2}</value>
   </data>
   <data name="{0} cannot be read: {1}" xml:space="preserve">
     <value>{0} lässt sich nicht lesen: {1}</value>
@@ -12116,9 +12116,6 @@
   <data name="&quot;{0}&quot;: {1} is outside the repository and stays on the share." xml:space="preserve">
     <value>„{0}“: {1} liegt außerhalb des Repositorys und bleibt auf der Freigabe.</value>
   </data>
-  <data name="The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved." xml:space="preserve">
-    <value>Das Repository {0} ist ein lokaler Pfad auf dem PDQ-Server. Bitte dessen Freigabe als $(Repository) angeben; bis dahin wird nichts kopiert und $(Repository) bleibt unaufgelöst.</value>
-  </data>
   <data name="$(Repository) is unknown; installers are not copied." xml:space="preserve">
     <value>$(Repository) ist unbekannt; Installer werden nicht kopiert.</value>
   </data>
@@ -12157,5 +12154,8 @@
   </data>
   <data name="The package &quot;{0}&quot; was changed after the deployment started and is not approved again." xml:space="preserve">
     <value>Das Paket „{0}“ wurde nach dem Start der Verteilung geändert und ist nicht wieder freigegeben.</value>
+  </data>
+  <data name="The repository {0} is not a share path (\\server\share). Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved." xml:space="preserve">
+    <value>Das Repository {0} ist kein Freigabepfad (\\server\freigabe). Den Freigabepfad als $(Repository) eintragen; bis dahin wird nichts kopiert und $(Repository) bleibt unaufgelöst.</value>
   </data>
 </root>

@@ -328,7 +328,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
                 [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
                 [.. package.Dependencies.OrderBy(d => d.Order).Select(d => d.RequiredPackageId)],
                 package.Detection, package.VerifyAfterInstall, package.AskUser, package.MaxDeferrals, package.DeferMinutes, package.ApprovedBy, package.ApprovedUtc));
-            package.ReplacedUtc ??= DateTime.UtcNow;
+            // Die Kopie bleibt die ältere (zuletzt freigegebene), die Zeit ist die des letzten Ersetzens: daran erkennen
+            // wartende Deployments, dass ihr Paket seit dem Start ersetzt wurde.
+            package.ReplacedUtc = DateTime.UtcNow;
 
             package.Version = draft.Version;
             package.Description = draft.Description;

@@ -55,12 +55,13 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     {
         List<PdqImportItem> items;
         string? warning = null;
-        // Ein Laufwerkspfad gilt nur auf dem PDQ-Server: auf den Zielrechnern bzw. dem Inventory-Server wäre es deren Platte.
+        // Nur eine Freigabe (\\server\share) meint überall dasselbe: ein Laufwerks-, Umgebungs- oder relativer Pfad gälte auf
+        // jedem Zielrechner bzw. dem Inventory-Server für dessen eigene Platte, nicht für die des PDQ-Servers.
         string? Usable(string? path)
         {
-            if (path is null || !Regex.IsMatch(path, @"^[A-Za-z]:"))
+            if (path is null || Regex.IsMatch(path, @"^\\\\[^\\/]+[\\/][^\\/]+"))
                 return path;
-            warning = string.Join(" ", new[] { warning, L["The repository {0} is a local path on the PDQ server. Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", path].Value }.OfType<string>());
+            warning = string.Join(" ", new[] { warning, L["The repository {0} is not a share path (\\\\server\\share). Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", path].Value }.OfType<string>());
             return null;
         }
         if (Path.GetExtension(fileName).Equals(".db", StringComparison.OrdinalIgnoreCase))
@@ -208,21 +209,24 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             // Ohne erreichbare Bibliothek wird normal importiert.
             return;
         }
+        IReadOnlyList<CatalogEntry> index = [];
+        try
+        {
+            index = await catalog.IndexAsync(ct);
+        }
+        catch (Exception e) when (e is RemoteException or HttpRequestException or IOException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+        // Einmal nach bereinigtem Namen ordnen; je Zeile ist der Abgleich dann ein Nachschlagen statt einer Suche über den
+        // ganzen Index. Die eigene Auswahl zuerst, danach kurze Namen vor langen wie bisher bei der Suche.
+        var byKey = new Dictionary<string, CatalogEntry>();
+        foreach (var entry in known.Concat(index.OrderBy(e => e.Name.Length).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)))
+            if (Key(string.Concat(Words(entry.Name))) is { Length: >= 3 } key)
+                byKey.TryAdd(key, entry);
         foreach (var row in rows)
         {
-            var words = Words(row.Item.Package.Name);
-            if (Key(string.Concat(words)).Length < 3)
-                continue;
-            var candidates = known;
-            try
-            {
-                candidates = [.. known, .. (await catalog.SearchAsync(string.Join(' ', words), 20, ct)).Select(i => i.Entry)];
-            }
-            catch (Exception e) when (e is RemoteException or HttpRequestException or IOException or InvalidOperationException or TaskCanceledException)
-            {
-            }
             // Nur gleiche Namen nach dem Bereinigen: "WinRAR Lizenz" ist kein WinRAR-Installer, "Java 10" kein "Java 8".
-            row.CatalogMatch = candidates.FirstOrDefault(e => SameProgram(row.Item.Package.Name, e.Name));
+            row.CatalogMatch = Key(string.Concat(Words(row.Item.Package.Name))) is { Length: >= 3 } key ? byKey.GetValueOrDefault(key) : null;
             // Nur vorgewählt, wenn das PDQ-Paket etwas installiert: ein Deinstallationspaket "Viewer" würde sonst zum Installer.
             row.UseCatalog = row.CatalogMatch is not null && row.Item.Installs && !PdqSoftware.IsRemover(row.Item.Package.Name);
         }
@@ -380,6 +384,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     /// </summary>
     private async Task CopyFilesAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
     {
+        // Zielpfade über alle Quellen: ein später kopierter Ordner darf eine schon kopierte Datei (Viewer\settings.mst) nicht überschreiben.
+        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in row.Item.Files)
         {
             var source = file.Source.Replace('\\', Path.DirectorySeparatorChar);
@@ -390,6 +396,11 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     : [(Path: source, Relative: file.RelativePath)];
                 foreach (var (path, relative) in files)
                 {
+                    if (!written.Add(relative))
+                    {
+                        errors.Add(L["\"{0}\": {1} has the same name as a file of another step and is not copied.", row.Name, path]);
+                        continue;
+                    }
                     await using var stream = File.OpenRead(path);
                     await packages.Repository.SaveAsync(packageId, relative, stream, ct);
                 }
@@ -397,8 +408,26 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             // ArgumentException: der Paketordner lehnt einen Zielpfad ab; das betrifft nur diese Datei, nicht den ganzen Import.
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                errors.Add(L["{0}: {1} could not be copied: {2}", row.Name, file.Source, e.Message]);
+                // Eine alte Datei gleichen Namens (beim Ersetzen) fände der neue Schritt sonst und installierte die alte Version.
+                RemoveStale(packageId, file);
+                errors.Add(L["{0}: {1} could not be copied and is missing in the package: {2}", row.Name, file.Source, e.Message]);
             }
+        }
+    }
+
+    private void RemoveStale(int packageId, PdqFile file)
+    {
+        try
+        {
+            var target = packages.Repository.Resolve(packageId, file.RelativePath);
+            if (file.Directory && Directory.Exists(target))
+                Directory.Delete(target, recursive: true);
+            else if (!file.Directory && File.Exists(target))
+                File.Delete(target);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // Zielpfad ungültig oder gesperrt: der Fehler zur Kopie steht schon in der Liste.
         }
     }
 }

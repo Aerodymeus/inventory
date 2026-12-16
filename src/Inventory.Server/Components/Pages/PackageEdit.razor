@@ -346,21 +346,31 @@
     /// <summary>Stand (Änderungszeit), den die Eingabefelder und die Erkennung zeigen.</summary>
     private DateTime? _formUtc;
 
-    /// <summary>Übernimmt den geladenen Stand in die Eingabefelder; ungespeicherte Eingaben gehen dabei verloren.</summary>
+    /// <summary>Werte, wie sie zuletzt geladen wurden; ein Feld, das davon abweicht, hat der Benutzer geändert.</summary>
+    private (string Name, string? Version, string? Description, string? Folder, bool AskUser, int MaxDeferrals, int DeferMinutes, string Detection, bool Verify)? _shown;
+
+    /// <summary>
+    /// Übernimmt den geladenen Stand in die Eingabefelder. Was der Benutzer seit dem letzten Laden geändert und noch nicht
+    /// gespeichert hat, bleibt stehen; die übrigen Felder zeigen den neuen Stand.
+    /// </summary>
     private void LoadForm()
     {
-        if (_package is not null)
-        {
-            _formUtc = _package.ModifiedUtc;
-            _name = _package.Name;
-            _version = _package.Version;
-            _description = _package.Description;
-            _folder = _package.Folder;
-            _askUser = _package.AskUser;
-            _maxDeferrals = _package.MaxDeferrals;
-            _deferMinutes = _package.DeferMinutes;
+        if (_package is null)
+            return;
+        var was = _shown;
+        T Fresh<T>(T current, T loaded, T value) => was is null || EqualityComparer<T>.Default.Equals(current, loaded) ? value : current;
+        _formUtc = _package.ModifiedUtc;
+        _name = Fresh(_name, was?.Name ?? "", _package.Name);
+        _version = Fresh(_version, was?.Version, _package.Version);
+        _description = Fresh(_description, was?.Description, _package.Description);
+        _folder = Fresh(_folder, was?.Folder, _package.Folder);
+        _askUser = Fresh(_askUser, was?.AskUser ?? false, _package.AskUser);
+        _maxDeferrals = Fresh(_maxDeferrals, was?.MaxDeferrals ?? 0, _package.MaxDeferrals);
+        _deferMinutes = Fresh(_deferMinutes, was?.DeferMinutes ?? 0, _package.DeferMinutes);
+        if (was is null || (JobJson.Serialize(_detection) == was.Value.Detection && _verify == was.Value.Verify))
             LoadDetection();
-        }
+        _shown = (_package.Name, _package.Version, _package.Description, _package.Folder, _package.AskUser, _package.MaxDeferrals, _package.DeferMinutes,
+            JobJson.Serialize(_package.Detection ?? new StepConditions()), _package.VerifyAfterInstall);
     }
 
     private async Task ReloadAsync()

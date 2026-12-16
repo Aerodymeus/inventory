@@ -243,4 +243,84 @@ public sealed class PhasedRolloutTests : IDisposable
         var deployment = db.Deployments.Single();
         Assert.Equal((pilot, 12, 50), (deployment.PilotCollectionId, deployment.PilotHoldHours, deployment.PilotMaxFailurePercent));
     }
+
+    private static Package Draft(string step) =>
+        new() { Name = "x", Steps = [new PackageStep { Definition = new JobStep { Name = step, Type = StepType.Command, Script = "echo neu" } }] };
+
+    /// <summary>Ein Import ersetzt das Paket während der Wartezeit: die übrigen Rechner bekommen den ungeprüften Stand nicht.</summary>
+    [Fact]
+    public async Task A_package_replaced_after_the_start_does_not_continue_until_approved_again()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        await _packages.ApproveAsync(package, "admin");
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        await _packages.ReplaceAsync(package, Draft("neu"));
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(0, await _deployments.ReleasePilotsAsync());
+        var stopped = (await _deployments.GetAsync(first.Id))!;
+        Assert.Contains("was changed after the deployment started", stopped.StopReason);
+        Assert.All(stopped.Targets.Where(t => !t.Pilot), t => Assert.Equal(TargetStatus.Cancelled, t.Status));
+    }
+
+    [Fact]
+    public async Task A_replaced_package_approved_again_continues()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        await _packages.ApproveAsync(package, "admin");
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        await _packages.ReplaceAsync(package, Draft("neu"));
+        await _packages.ApproveAsync(package, "admin");
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(6, await _deployments.ReleasePilotsAsync());
+        Assert.All((await WaitAsync(first.Id)).Targets, t => Assert.Equal(TargetStatus.Succeeded, t.Status));
+    }
+
+    /// <summary>Bewusst ungeprüft gestartet: eine geänderte Beschreibung hält das Deployment nicht an.</summary>
+    [Fact]
+    public async Task An_unapproved_package_with_only_a_new_description_continues()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        await _packages.SaveAsync(package, "Setup", null, "neue Beschreibung");
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(6, await _deployments.ReleasePilotsAsync());
+        Assert.All((await WaitAsync(first.Id)).Targets, t => Assert.Equal(TargetStatus.Succeeded, t.Status));
+    }
+
+    [Fact]
+    public async Task A_replaced_embedded_package_blocks_the_continuation_too()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        var inner = await _packages.SaveAsync(null, "Laufzeit", null, null);
+        await _packages.SaveStepAsync(inner.Id, null, new JobStep { Name = "Laufzeit", Type = StepType.Command, Script = "echo ok" }, null);
+        await _packages.SaveStepAsync(package, null, new JobStep { Name = "Laufzeit", Type = StepType.Command }, inner.Id);
+        await _packages.ApproveAsync(inner.Id, "admin");
+        await _packages.ApproveAsync(package, "admin");
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        await _packages.ReplaceAsync(inner.Id, Draft("neu"));
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(0, await _deployments.ReleasePilotsAsync());
+        Assert.Contains("Laufzeit", (await _deployments.GetAsync(first.Id))!.StopReason);
+    }
+
+    [Fact]
+    public async Task A_replaced_prerequisite_blocks_the_continuation_too()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        var required = await _packages.SaveAsync(null, "Voraussetzung", null, null);
+        await _packages.SaveStepAsync(required.Id, null, new JobStep { Name = "Voraussetzung", Type = StepType.Command, Script = "echo ok" }, null);
+        await _packages.SetDependenciesAsync(package, [required.Id]);
+        await _packages.ApproveAsync(required.Id, "admin");
+        await _packages.ApproveAsync(package, "admin");
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        await _packages.ReplaceAsync(required.Id, Draft("neu"));
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(0, await _deployments.ReleasePilotsAsync());
+        Assert.Contains("Voraussetzung", (await _deployments.GetAsync(first.Id))!.StopReason);
+    }
 }

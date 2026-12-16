@@ -254,7 +254,7 @@ public class PdqUploadSecurityTests
             var xml = """<AdminArsenal.Export Code="PDQDeploy"><Package><Name>P</Name><Path>Packages\P</Path><PackageDefinition><Steps type="list"><InstallStep><FileName>$(Repository)\a.msi</FileName><TypeName>Install</TypeName><Title>I</Title></InstallStep></Steps></PackageDefinition></Package></AdminArsenal.Export>""";
             var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "export.xml", @"C:\ProgramData\Admin Arsenal\PDQ Deploy\Repository", copyFiles: true);
             Assert.Null(preview.Repository);
-            Assert.Contains("local path on the PDQ server", preview.Warning);
+            Assert.Contains("is not a share path", preview.Warning);
             Assert.Empty(Assert.Single(preview.Rows).Item.Files);
         }
         finally

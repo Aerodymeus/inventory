@@ -241,8 +241,9 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
 
     /// <summary>
     /// Baut den Job für eine Fortsetzung (Wiederholen, Pilot-Freigabe, nach Neustart oder Aufschub) neu aus dem aktuellen
-    /// Paket. Wurde das Paket oder ein eingebettetes seit dem Start geändert und nicht wieder freigegeben (z. B. durch einen
-    /// Import ersetzt), läuft dieser ungeprüfte Stand nicht; ein unverändert ungeprüftes Paket läuft weiter wie gestartet.
+    /// Paket. Wurde das Paket oder ein eingebettetes seit dem Start durch einen Import ersetzt und nicht wieder freigegeben,
+    /// läuft dieser ungeprüfte Stand nicht. Maßgeblich ist <see cref="Package.ReplacedUtc"/>, nicht die allgemeine Änderungszeit:
+    /// Beschreibung oder Hinweis zu ändern hält ein bewusst ungeprüft gestartetes Deployment nicht an.
     /// </summary>
     private async Task<BuiltJob> ContinueAsync(Deployment deployment, CancellationToken ct)
     {
@@ -250,7 +251,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var changed = await db.Packages.AsNoTracking()
-            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ModifiedUtc > deployment.CreatedUtc)
+            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ReplacedUtc > deployment.CreatedUtc)
             .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
         if (changed is not null)
             throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
@@ -589,7 +590,9 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {
                 var failure = ex.Message;
-                await UpdateAsync(db => db.DeploymentTargets.Where(t => t.DeploymentId == deployment.Id && t.Status == TargetStatus.WaitingReboot)
+                // Nur die Ziele, für die der Server fortsetzen würde: Agenten, die selbst fortsetzen, liefern ihr Ergebnis noch nach.
+                var readyIds = ready.Select(t => t.Id).ToList();
+                await UpdateAsync(db => db.DeploymentTargets.Where(t => readyIds.Contains(t.Id) && t.Status == TargetStatus.WaitingReboot && !t.ResumesLocally)
                     .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TargetStatus.Failed).SetProperty(t => t.Error, failure)
                         .SetProperty(t => t.FinishedUtc, DateTime.UtcNow)));
                 await CheckFailureLimitAsync(deployment);

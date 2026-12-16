@@ -121,15 +121,7 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
     {
         if (packed.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
         {
-            await using var input = new System.IO.Compression.GZipStream(File.OpenRead(packed), System.IO.Compression.CompressionMode.Decompress);
-            await using var output = File.Create(target);
-            var buffer = new byte[81920];
-            for (int read; (read = await input.ReadAsync(buffer, ct)) > 0;)
-            {
-                if (output.Length + read > MaxBytes)
-                    throw new InvalidOperationException(L["The backup is larger than {0} MB when unpacked.", MaxBytes >> 20]);
-                await output.WriteAsync(buffer.AsMemory(0, read), ct);
-            }
+            await GunzipAsync(packed, target, MaxBytes, L["The backup is larger than {0} MB when unpacked.", MaxBytes >> 20], ct);
             return;
         }
         // Die Größe steht unkomprimiert im Kopf des Archivs; so wird nichts Übergroßes erst entpackt.
@@ -155,6 +147,20 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         if (process.ExitCode != 0 || database is null)
             throw new InvalidOperationException(L["The backup could not be unpacked: {0}", message]);
         File.Move(database, target, overwrite: true);
+    }
+
+    /// <summary>Entpackt eine .gz-Datei und bricht ab, sobald mehr als <paramref name="maxBytes"/> herauskämen.</summary>
+    internal static async Task GunzipAsync(string packed, string target, long maxBytes, string tooLarge, CancellationToken ct)
+    {
+        await using var input = new System.IO.Compression.GZipStream(File.OpenRead(packed), System.IO.Compression.CompressionMode.Decompress);
+        await using var output = File.Create(target);
+        var buffer = new byte[81920];
+        for (int read; (read = await input.ReadAsync(buffer, ct)) > 0;)
+        {
+            if (output.Length + read > maxBytes)
+                throw new InvalidOperationException(tooLarge);
+            await output.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
     }
 
     /// <summary>

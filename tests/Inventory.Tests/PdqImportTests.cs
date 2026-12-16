@@ -155,7 +155,7 @@ public class PdqImportTests
         // Der Installer läuft direkt von der Freigabe; Zusatzdateien liegen im Ordner des Schritts, wo er startet.
         Assert.Equal(StepType.PowerShell, steps[0].Type);
         Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\Viewer\\settings.mst' -Destination $dir", steps[0].Script);
-        Assert.Contains($"\r\nmsiexec.exe /i \"{Repository}\\Viewer\\viewer.msi\" /qn /norestart TRANSFORMS=settings.mst\r\n'@", steps[0].Script);
+        Assert.Contains($"'msiexec.exe /i \"{Repository}\\Viewer\\viewer.msi\" /qn /norestart TRANSFORMS=settings.mst'", steps[0].Script);
         Assert.Equal([0, 1641, 3010], steps[0].SuccessCodes);
         // Paketbedingung (Betriebssystem) und Schrittbedingung (Registry) gelten zusammen.
         Assert.Equal(@"HKLM\SOFTWARE\Viewer", steps[0].Conditions!.RegistryKeyMissing);
@@ -573,7 +573,7 @@ public class PdqImportTests
         var script = Step($"""<PowerShellStep><Script>param($a)\nWrite-Output $a</Script><Files>{Repository}\x.txt</Files><Title>S</Title><TypeName>PowerShell</TypeName><IsEnabled value="true" /></PowerShellStep>""").Script;
         Assert.StartsWith("$dir = Join-Path $env:TEMP", script);
         Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\x.txt' -Destination $dir", script);
-        Assert.Contains("@'\r\nparam($a)", script);
+        Assert.Contains("'param($a)", script);
         Assert.Contains("-File $script; exit $LASTEXITCODE", script);
     }
 
@@ -805,7 +805,7 @@ public class PdqImportTests
     {
         var step = Step("""<CommandStep><Command>for %%F in (*.log) do del "%%F"</Command><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>""");
         Assert.Equal(StepType.PowerShell, step.Type);
-        Assert.Contains("\r\nfor %%F in (*.log) do del \"%%F\"\r\n'@", step.Script);
+        Assert.Contains("'for %%F in (*.log) do del \"%%F\"'", step.Script);
         Assert.Contains("cmd.exe /d /c", step.Script);
     }
 
@@ -833,7 +833,7 @@ public class PdqImportTests
     {
         var script = Step(Install(@"$(Repository)\App\app.msi").Replace("<MsiOperation>", "<CustomCommandLine>msiexec /i app.msi /qn</CustomCommandLine><MsiOperation>")).Script;
         Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\App\\app.msi' -Destination $dir", script);
-        Assert.Contains("\r\nmsiexec /i app.msi /qn\r\n'@", script);
+        Assert.Contains("'msiexec /i app.msi /qn'", script);
     }
 
     [Theory]
@@ -949,6 +949,250 @@ public class PdqImportTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    /// <summary>XElement.Value läuft rekursiv; tiefe Schachtelung im Namen eines Pakets wird vor dem Laden abgelehnt.</summary>
+    [Fact]
+    public void Deep_nesting_inside_a_package_name_is_rejected()
+    {
+        var xml = "<AdminArsenal.Export Code=\"PDQDeploy\"><Package><Name>" + string.Concat(Enumerable.Repeat("<a>", 100_000)) + "x"
+                  + string.Concat(Enumerable.Repeat("</a>", 100_000)) + "</Name></Package></AdminArsenal.Export>";
+        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(xml)), L));
+    }
+
+    /// <summary>Ein eigener Here-String im Skript ('@ am Zeilenanfang) darf die Hülle nicht beenden.</summary>
+    [Fact]
+    public void Scripts_with_their_own_here_string_are_embedded_intact()
+    {
+        const string body = "$text = @'\r\nit's\r\n'@\r\nWrite-Output $text";
+        var script = Step($"""<PowerShellStep><Script>{body}</Script><Files>{Repository}\x.txt</Files><Title>S</Title><TypeName>PowerShell</TypeName><IsEnabled value="true" /></PowerShellStep>""").Script;
+        // Als Literal in einfachen Anführungszeichen, jedes ' verdoppelt; die Hülle selbst nutzt keinen Here-String.
+        var literal = "'" + body.Replace("'", "''") + "'";
+        Assert.Contains(literal, script);
+        Assert.DoesNotContain("@'", script.Replace(literal, ""));
+    }
+
+    /// <summary>Ein eigener Befehl kann deinstallieren; das Paket gilt dann nicht als Installer.</summary>
+    [Fact]
+    public void Custom_install_commands_are_not_counted_as_installers()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi").Replace("<MsiOperation>", "<CustomCommandLine>msiexec /x viewer.msi /qn</CustomCommandLine><MsiOperation>"));
+        Assert.False(item.Installs);
+    }
+
+    /// <summary>Muster gelten für Dateien in allen Unterordnern, nicht schon für die obersten Ordner.</summary>
+    [Fact]
+    public void Pattern_copies_filter_files_at_every_level()
+    {
+        var script = Step("""<FileCopyStep><Source>\\srv\share\cfg</Source><Target>C:\App</Target><Mode>Folder</Mode><CopyAllFiles value="false" /><FilePatternsText>*.config</FilePatternsText><IncludeSubFolders value="true" /><Title>F</Title><TypeName>FileCopy</TypeName><IsEnabled value="true" /></FileCopyStep>""").Script;
+        Assert.Contains("Get-ChildItem -LiteralPath $source -File -Force -ErrorAction Stop -Recurse", script);
+        Assert.Contains("$patterns = @('*.config')", script);
+        Assert.DoesNotContain("-Include", script);
+    }
+
+    [Theory]
+    [InlineData(@"%ProgramData%\PDQ\Repository")]
+    [InlineData("Repository")]
+    [InlineData(@"\\server")]
+    public async Task Only_a_share_path_is_used_as_repository(string repository)
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", repository, copyFiles: true);
+            Assert.Null(preview.Repository);
+            Assert.Contains("is not a share path", preview.Warning);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
+    /// <summary>Scheitert beim Ersetzen eine Kopie, fehlt die Datei; der neue Schritt findet nicht den alten Installer.</summary>
+    [Fact]
+    public async Task A_failed_copy_does_not_leave_the_old_file_for_the_new_steps()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        var pdqRepo = Directory.CreateTempSubdirectory("pdq-repo-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(pdqRepo, "Viewer"));
+            File.WriteAllText(Path.Combine(pdqRepo, "Viewer", "settings.mst"), "mst");
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var existing = await packages.SaveAsync(null, "Viewer", null, null);
+            await packages.Repository.SaveAsync(existing.Id, @"Viewer\viewer.msi", new MemoryStream("alt"u8.ToArray()));
+
+            var item = PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(Export)), L), pdqRepo, L, copyToPackage: true).Single(i => i.Package.Name == "Viewer");
+            var row = new PdqImportRow { Item = item, Name = "Viewer", Existing = existing, Action = PdqConflict.Replace };
+            var result = await new PdqImportService(db, packages, catalog).ImportAsync([row], new AuditActor("admin"));
+
+            Assert.Contains(result.Errors, e => e.Contains("is missing in the package"));
+            Assert.Equal([@"Viewer\settings.mst"], packages.Repository.List(existing.Id).Select(f => f.RelativePath));
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+            Directory.Delete(pdqRepo, recursive: true);
+        }
+    }
+
+    /// <summary>Ein später kopierter Ordner überschreibt keine schon kopierte Datei gleichen Ziels.</summary>
+    [Fact]
+    public async Task A_copied_folder_does_not_overwrite_an_earlier_file()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        var pdqRepo = Directory.CreateTempSubdirectory("pdq-repo-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(pdqRepo, "Common"));
+            Directory.CreateDirectory(Path.Combine(pdqRepo, "Viewer"));
+            File.WriteAllText(Path.Combine(pdqRepo, "Common", "settings.mst"), "erste");
+            File.WriteAllText(Path.Combine(pdqRepo, "Viewer", "settings.mst"), "zweite");
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var item = new PdqImportItem { Path = @"Packages\P", Folder = "", Package = new Package { Name = "P" } };
+            item.Files.Add(new PdqFile(Path.Combine(pdqRepo, "Common", "settings.mst"), @"Viewer\settings.mst", false));
+            item.Files.Add(new PdqFile(Path.Combine(pdqRepo, "Viewer"), "Viewer", true));
+
+            var result = await new PdqImportService(db, packages, catalog).ImportAsync([new PdqImportRow { Item = item, Name = "P" }], new AuditActor("admin"));
+            Assert.Contains(result.Errors, e => e.Contains("has the same name as a file of another step"));
+            var id = (await packages.ListAsync()).Single().Id;
+            Assert.Equal("erste", File.ReadAllText(packages.Repository.Resolve(id, @"Viewer\settings.mst")));
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+            Directory.Delete(pdqRepo, recursive: true);
+        }
+    }
+
+    /// <summary>length() eines Texts endet am ersten NUL; gemessen wird in Bytes.</summary>
+    [Fact]
+    public void Database_values_hiding_their_length_behind_a_nul_are_rejected()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                // Als Bytes geschrieben und zu TEXT gemacht: so steht das NUL sicher im gespeicherten Wert.
+                Exec(db, "UPDATE SystemVariables SET Value = CAST(@p0 AS TEXT)", Encoding.UTF8.GetBytes("x\0" + new string('r', PdqDatabaseReader.MaxValueLength + 1)));
+                using var check = db.CreateCommand();
+                check.CommandText = "SELECT length(Value) FROM SystemVariables";
+                Assert.Equal(1L, check.ExecuteScalar());
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Database_imports_are_limited_to_the_same_number_of_packages()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, """
+                    CREATE TABLE DatabaseInfo (Version TEXT);
+                    CREATE TABLE SystemVariables (Name TEXT, Value TEXT);
+                    CREATE TABLE PackageDefinitions (PackageDefinitionId INTEGER);
+                    CREATE TABLE PackageSteps (PackageStepId INTEGER, PackageDefinitionId INTEGER, Sequence INTEGER, StepType TEXT);
+                    CREATE TABLE PackageStepConditions (PackageStepConditionId INTEGER, PackageStepId TEXT, PackageDefinitionId INTEGER, Sequence INTEGER, TypeName TEXT);
+                    CREATE TABLE Packages (PackageId INTEGER, PackageDefinitionId INTEGER, Name TEXT, Path TEXT);
+                    """);
+                Exec(db, $"WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < {PdqImporter.MaxPackages + 1}) INSERT INTO Packages SELECT x, x, 'P' || x, 'Packages\\P' || x FROM n");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Baut einen CAB-Kopf: 36 Bytes CFHEADER, danach je Datei CFFILE (cbFile, 12 Bytes, Name mit 0).</summary>
+    private static string Cab(uint signature, ushort count, params (uint Size, string Name)[] files)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.cab");
+        using var writer = new BinaryWriter(File.Create(path));
+        writer.Write(signature);
+        writer.Write(new byte[12]);
+        writer.Write(36u);
+        writer.Write(new byte[8]);
+        writer.Write(count);
+        writer.Write(new byte[6]);
+        foreach (var (size, name) in files)
+        {
+            writer.Write(size);
+            writer.Write(new byte[12]);
+            writer.Write(Encoding.ASCII.GetBytes(name));
+            writer.Write((byte)0);
+        }
+        return path;
+    }
+
+    [Fact]
+    public void Cab_headers_give_the_unpacked_size_or_nothing()
+    {
+        const uint mscf = 0x4643534D;
+        var cases = new (string Path, long? Expected)[]
+        {
+            (Cab(mscf, 2, (100, "a.db"), (200, "b.db")), 300),
+            (Cab(0x12345678, 1, (100, "a.db")), null),
+            // Mehr Dateien angekündigt, als Daten folgen (abgeschnitten).
+            (Cab(mscf, 3, (100, "a.db")), null),
+            (Cab(mscf, 1, (100, new string('n', 300))), null),
+            (Cab(mscf, ushort.MaxValue, (100, "a.db"), (100, "b.db")), null),
+        };
+        try
+        {
+            foreach (var (path, expected) in cases)
+                Assert.Equal(expected, Inventory.Server.Services.PdqServerSource.CabUnpackedSize(path));
+            var tooShort = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.cab");
+            File.WriteAllBytes(tooShort, [0x4D, 0x53, 0x43, 0x46]);
+            Assert.Null(Inventory.Server.Services.PdqServerSource.CabUnpackedSize(tooShort));
+            File.Delete(tooShort);
+        }
+        finally
+        {
+            foreach (var (path, _) in cases)
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Gzip_backups_stop_at_the_unpacked_limit()
+    {
+        var packed = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db.gz");
+        var target = Path.ChangeExtension(packed, ".out");
+        try
+        {
+            await using (var gz = new System.IO.Compression.GZipStream(File.Create(packed), System.IO.Compression.CompressionLevel.Fastest))
+                gz.Write(new byte[1000]);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Inventory.Server.Services.PdqServerSource.GunzipAsync(packed, target, 999, "zu groß", default));
+            await Inventory.Server.Services.PdqServerSource.GunzipAsync(packed, target, 1000, "zu groß", default);
+            Assert.Equal(1000, new FileInfo(target).Length);
+        }
+        finally
+        {
+            File.Delete(packed);
+            File.Delete(target);
         }
     }
 }

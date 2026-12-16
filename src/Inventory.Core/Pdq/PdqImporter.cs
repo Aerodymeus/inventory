@@ -50,6 +50,8 @@ public static class PdqImporter
     /// Elemente belegte sonst ein Vielfaches seiner Größe. Echte Exporte haben einige Tausend Pakete.
     /// </summary>
     public const int MaxXmlNodes = 2_000_000, MaxPackages = 20_000;
+    /// <summary>Höchste Schachtelungstiefe: XElement.Value läuft rekursiv durch den Inhalt und brächte bei tiefer Schachtelung den Stapel zum Überlaufen.</summary>
+    public const int MaxXmlDepth = 256;
     /// <summary>Höchstlänge von $(Repository); jede Verwendung vervielfacht sie.</summary>
     public const int MaxRepositoryLength = 1024;
     /// <summary>Summe aller Texte nach dem Ersetzen von $(Repository), über alle Pakete.</summary>
@@ -73,7 +75,7 @@ public static class PdqImporter
             var packageDepth = -1;
             for (long nodes = 0, packages = 0; counter.Read();)
             {
-                if (++nodes > MaxXmlNodes)
+                if (++nodes > MaxXmlNodes || counter.Depth > MaxXmlDepth)
                     throw new InvalidDataException(L["The export is too large to import."]);
                 if (counter.NodeType == XmlNodeType.EndElement && counter.Depth == packageDepth && counter.LocalName == "Package")
                     packageDepth = -1;
@@ -202,7 +204,8 @@ public static class PdqImporter
             }
             step.Conditions = Conditions(fromPackage, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
 
-            if (type == "Install" && V(s, "MsiOperation") != "Uninstall")
+            // Ein eigener Befehl kann auch deinstallieren (msiexec /x), ohne dass MsiOperation das sagt: dann nicht prüfbar.
+            if (type == "Install" && V(s, "MsiOperation") != "Uninstall" && V(s, "CustomCommandLine") is null)
                 item.Installs = true;
             // Beim Ausführen tritt das eingebettete Paket an die Stelle des Schritts; dessen eigene Einstellungen greifen nicht.
             if (type == "NestedPackage" && (step.Conditions is { IsEmpty: false } || step.ContinueOnError))
@@ -427,7 +430,8 @@ public static class PdqImporter
         + "try {\r\n"
         + string.Concat(files.Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination $dir -Force -ErrorAction Stop\r\n"))
         + $"$script = Join-Path $dir '{name}'\r\n"
-        + "[IO.File]::WriteAllText($script, @'\r\n" + content.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n'@, " + encoding + ")\r\n"
+        // Als Literal in einfachen Anführungszeichen, nicht als Here-String: ein '@ am Zeilenanfang im Inhalt beendete diesen sonst.
+        + $"[IO.File]::WriteAllText($script, {Quote(content.Replace("\r\n", "\n").Replace("\n", "\r\n"))}, {encoding})\r\n"
         + "Push-Location -LiteralPath $dir\r\n"
         + run + "\r\n"
         + "} finally { Pop-Location -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }";
@@ -477,7 +481,8 @@ public static class PdqImporter
             return new JobStep { Type = StepType.FileCopy, File = relative, Destination = target };
         }
 
-        // Muster oder ohne Unterordner kann FileCopy nicht; Copy-Item kann beides.
+        // Muster oder ohne Unterordner kann FileCopy nicht. Copy-Item -Include -Recurse filterte schon die obersten Ordner weg;
+        // daher alle Dateien aufzählen, nach Namen filtern und mit ihrem Pfad unterhalb der Quelle kopieren.
         if (relative is not null)
             c.Warn(c.L["\"{0}\": folder copy with file patterns still reads from the share; its files are not copied into the package.", title]);
         var patterns = B(s, "CopyAllFiles") ? ["*"]
@@ -486,10 +491,17 @@ public static class PdqImporter
         {
             Type = StepType.PowerShell,
             // Umgebungsvariablen wie %ProgramData% löst PDQ auf dem Ziel auf; PowerShell nimmt sie sonst wörtlich.
-            Script = $"$source = [Environment]::ExpandEnvironmentVariables({Quote(source.TrimEnd('\\') + "\\*")})\r\n"
+            // Die Länge der Quelle aus Get-Item: FullName der Dateien hat dieselbe Form, auch bei einer Laufwerkswurzel wie C:\.
+            Script = $"$source = [Environment]::ExpandEnvironmentVariables({Quote(source)})\r\n"
+                + "$prefix = (Get-Item -LiteralPath $source -Force -ErrorAction Stop).FullName.TrimEnd('\\').Length + 1\r\n"
                 + $"$target = [Environment]::ExpandEnvironmentVariables({Quote(target)})\r\n"
+                + $"$patterns = @({string.Join(", ", patterns.Select(Quote))})\r\n"
                 + "New-Item -ItemType Directory -Force -Path $target -ErrorAction Stop | Out-Null\r\n"
-                + $"Copy-Item -Path $source -Include {string.Join(",", patterns.Select(Quote))} -Destination $target -Force -ErrorAction Stop{(B(s, "IncludeSubFolders") ? " -Recurse" : "")}",
+                + $"Get-ChildItem -LiteralPath $source -File -Force -ErrorAction Stop{(B(s, "IncludeSubFolders") ? " -Recurse" : "")} | Where-Object {{ $name = $_.Name; $patterns | Where-Object {{ $name -like $_ }} }} | ForEach-Object {{\r\n"
+                + "    $destination = Join-Path $target $_.FullName.Substring($prefix)\r\n"
+                + "    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) -ErrorAction Stop | Out-Null\r\n"
+                + "    Copy-Item -LiteralPath $_.FullName -Destination $destination -Force -ErrorAction Stop\r\n"
+                + "}",
         };
     }
 

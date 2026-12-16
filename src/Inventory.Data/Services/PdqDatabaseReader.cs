@@ -59,7 +59,8 @@ public static class PdqDatabaseReader
             command.CommandText = "SELECT COUNT(*) FROM pragma_table_xinfo($name) WHERE hidden <> 0";
             if (Convert.ToInt64(command.ExecuteScalar()) != 0)
                 throw new InvalidDataException(invalid);
-            // Ein einzelner riesiger Wert landete beim Lesen ganz im Speicher, bevor ein Budget greift.
+            // Ein einzelner riesiger Wert landete beim Lesen ganz im Speicher, bevor ein Budget greift. Gemessen in Bytes:
+            // length() eines Texts endet am ersten NUL, dahinter könnte sich beliebig viel verbergen.
             command.CommandText = "SELECT name FROM pragma_table_info($name)";
             var columns = new List<string>();
             using (var reader = command.ExecuteReader())
@@ -67,7 +68,7 @@ public static class PdqDatabaseReader
                     columns.Add(reader.GetString(0));
             if (columns.Count == 0)
                 continue;
-            command.CommandText = $"SELECT 1 FROM \"{name}\" WHERE {string.Join(" OR ", columns.Select(c => $"length(\"{c.Replace("\"", "\"\"")}\") > {MaxValueLength}"))} LIMIT 1";
+            command.CommandText = $"SELECT 1 FROM \"{name}\" WHERE {string.Join(" OR ", columns.Select(c => $"length(CAST(\"{c.Replace("\"", "\"\"")}\" AS BLOB)) > {MaxValueLength}"))} LIMIT 1";
             if (command.ExecuteScalar() is not null)
                 throw new InvalidDataException(invalid);
         }
@@ -133,6 +134,9 @@ public static class PdqDatabaseReader
         var packages = new List<XElement>();
         foreach (var package in Rows(db, @"SELECT * FROM Packages WHERE Path LIKE 'Packages\%' OR Path LIKE 'Private Packages\%' ORDER BY Path", input))
         {
+            // Wie beim XML-Export: jedes Paket wird zu einer Zeile der Vorschau.
+            if (packages.Count == Inventory.Core.Pdq.PdqImporter.MaxPackages)
+                throw new InvalidDataException(invalid);
             var definitionId = Id(package, "PackageDefinitionId");
             // Vor dem Kopieren: so viele Zeilen und Zeichen kämen hinzu (Definition, Bedingungen, Schritte samt Details).
             var copied = new List<XElement>();
