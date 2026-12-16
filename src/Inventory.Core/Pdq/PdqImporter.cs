@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using Inventory.Contracts;
 using Inventory.Core.Model;
@@ -44,10 +45,52 @@ public static class PdqImporter
 {
     public const string RepositoryVariable = "$(Repository)";
 
+    /// <summary>
+    /// Obergrenzen einer hochgeladenen Datei, geprüft vor dem Aufbau des Dokuments: Ein kleiner Export mit Millionen leerer
+    /// Elemente belegte sonst ein Vielfaches seiner Größe. Echte Exporte haben einige Tausend Pakete.
+    /// </summary>
+    public const int MaxXmlNodes = 2_000_000, MaxPackages = 20_000;
+    /// <summary>Höchstlänge von $(Repository); jede Verwendung vervielfacht sie.</summary>
+    public const int MaxRepositoryLength = 1024;
+    /// <summary>Summe aller Texte nach dem Ersetzen von $(Repository), über alle Pakete.</summary>
+    public const long MaxExpandedChars = 64L << 20;
+
     /// <summary>Die Package-Elemente eines XML-Exports (Datei-Export oder PDQDeploy ExportPackages).</summary>
     public static List<XElement> ReadXml(Stream xml, IStringLocalizer L)
     {
-        var root = XDocument.Load(xml).Root ?? throw new InvalidDataException(L["The file is empty."]);
+        if (!xml.CanSeek)
+        {
+            var buffer = new MemoryStream();
+            xml.CopyTo(buffer);
+            xml = buffer;
+        }
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = true };
+        var start = xml.Position;
+        using (var counter = XmlReader.Create(xml, settings))
+        {
+            // Tiefe des offenen Package-Elements: ein Paket im Paket (etwa in dessen Name) gibt es nur in einer präparierten Datei;
+            // eingebettete Pakete verweisen per NestedPackageStep.
+            var packageDepth = -1;
+            for (long nodes = 0, packages = 0; counter.Read();)
+            {
+                if (++nodes > MaxXmlNodes)
+                    throw new InvalidDataException(L["The export is too large to import."]);
+                if (counter.NodeType == XmlNodeType.EndElement && counter.Depth == packageDepth && counter.LocalName == "Package")
+                    packageDepth = -1;
+                else if (counter.NodeType == XmlNodeType.Element && counter.LocalName == "Package")
+                {
+                    if (packageDepth >= 0)
+                        throw new InvalidDataException(L["Not an export file from PDQ Deploy."]);
+                    if (++packages > MaxPackages)
+                        throw new InvalidDataException(L["The export is too large to import."]);
+                    if (!counter.IsEmptyElement)
+                        packageDepth = counter.Depth;
+                }
+            }
+        }
+        xml.Position = start;
+        using var reader = XmlReader.Create(xml, settings);
+        var root = XDocument.Load(reader).Root ?? throw new InvalidDataException(L["The file is empty."]);
         if (root.Name.LocalName != "AdminArsenal.Export" || (string?)root.Attribute("Code") != "PDQDeploy")
             throw new InvalidDataException(L["Not an export file from PDQ Deploy."]);
         return root.Descendants("Package").ToList();
@@ -58,7 +101,10 @@ public static class PdqImporter
     /// <param name="copyToPackage">Installer und kopierte Dateien aus dem Repository in den Paketordner übernehmen statt von der Freigabe zu starten.</param>
     public static List<PdqImportItem> Map(IEnumerable<XElement> packages, string? repository, IStringLocalizer L, bool copyToPackage = false)
     {
-        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\', '/'), L, copyToPackage && repository is not null)).ToList();
+        if (repository?.Length > MaxRepositoryLength)
+            throw new InvalidDataException(L["The repository path is too long."]);
+        var budget = new Budget(L);
+        var items = packages.Select(p => MapPackage(p, repository?.TrimEnd('\\', '/'), L, copyToPackage && repository is not null, budget)).ToList();
         Resolve(items, L);
         return items;
     }
@@ -84,7 +130,19 @@ public static class PdqImporter
             }
     }
 
-    private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L, bool copyToPackage)
+    /// <summary>Zeichen nach dem Ersetzen von $(Repository), über alle Pakete eines Imports.</summary>
+    private sealed class Budget(IStringLocalizer L)
+    {
+        private long _chars;
+
+        public void Take(long chars)
+        {
+            if ((_chars += chars) > MaxExpandedChars)
+                throw new InvalidDataException(L["The export is too large to import."]);
+        }
+    }
+
+    private static PdqImportItem MapPackage(XElement p, string? repository, IStringLocalizer L, bool copyToPackage, Budget budget)
     {
         var path = V(p, "Path") ?? V(p, "Name") ?? "";
         var segments = path.Split('\\', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -105,8 +163,10 @@ public static class PdqImporter
         if (segments.Length > 2 && item.Folder.Length < string.Join('\\', segments[1..^1]).Length)
             item.Warnings.Add(L["The folder is too deep or too long; it is shortened to \"{0}\".", item.Folder]);
         var context = new Context(L, item.Warnings, item.Files, copyToPackage, repository, V(definition, "RunAs"),
-            B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null);
+            B(definition, "UseCustomTimeout") && int.TryParse(V(definition, "Timeout"), out var minutes) ? minutes * 60 : null, budget);
         var packageConditions = definition.Element("Conditions")?.Elements("PackageStepCondition").ToList() ?? [];
+        // Einmal je Paket, nicht je Schritt: sonst wüchse die Arbeit mit Bedingungen mal Schritte.
+        var fromPackage = Collect(packageConditions, item.Package.Name, context);
         // Datei und Registry können sich durch die eigenen Schritte ändern; PDQ prüft sie nur einmal zu Beginn.
         if (packageConditions.Any(pc => (V(pc, "TypeName") == "Registry" && V(pc, "ConditionMode") is not ("None" or null))
                                         || (V(pc, "TypeName") == "File" && V(pc, "FileConditionMode") is not ("None" or null))))
@@ -140,7 +200,7 @@ public static class PdqImporter
                 case "Continue": step.ContinueOnError = true; break;
                 case "StopDeploymentSuccess": item.Warnings.Add(context.L["\"{0}\": \"stop deployment with success\" does not exist; an error aborts.", title]); break;
             }
-            step.Conditions = Conditions(packageConditions, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
+            step.Conditions = Conditions(fromPackage, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
 
             if (type == "Install" && V(s, "MsiOperation") != "Uninstall")
                 item.Installs = true;
@@ -159,7 +219,7 @@ public static class PdqImporter
         return item;
     }
 
-    private sealed record Context(IStringLocalizer L, List<string> Warnings, List<PdqFile> Files, bool CopyToPackage, string? Repository, string? RunAs, int? TimeoutSeconds)
+    private sealed record Context(IStringLocalizer L, List<string> Warnings, List<PdqFile> Files, bool CopyToPackage, string? Repository, string? RunAs, int? TimeoutSeconds, Budget Budget)
     {
         public string Expand(string? text)
         {
@@ -170,7 +230,11 @@ public static class PdqImporter
                 if (Repository is null)
                     Warn(L["{0} is not given: \"{1}\"", RepositoryVariable, text]);
                 else
+                {
+                    // Vor dem Ersetzen zählen: viele kurze Verweise auf einen langen Pfad ergäben sonst ein Vielfaches der Datei.
+                    Budget.Take(text.Length + (long)Regex.Matches(text, Regex.Escape(RepositoryVariable), RegexOptions.IgnoreCase).Count * Repository.Length);
                     text = text.Replace(RepositoryVariable, Repository, StringComparison.OrdinalIgnoreCase);
+                }
             }
             foreach (Match variable in Regex.Matches(text, @"\$\([A-Za-z][A-Za-z0-9]*\)"))
                 Warn(L["Variable {0} is not replaced.", variable.Value]);
@@ -240,10 +304,10 @@ public static class PdqImporter
                     // Verweise auf mitkopierte Dateien (TRANSFORMS=\\server\Repository\x.mst) zeigen danach in den Ordner des Installers.
                     var arguments = c.Expand(V(s, "Parameters"));
                     foreach (var extra in Files(s, c))
-                        arguments = arguments.Replace(extra, Context.FileName(c.Relative(extra)!), StringComparison.OrdinalIgnoreCase);
+                        arguments = ReplacePath(arguments, extra, Context.FileName(c.Relative(extra)!));
                     if (B(s, "IncludeDirectory") && folder.Length > 0)
-                        arguments = arguments.Replace(file[..^name.Length], "", StringComparison.OrdinalIgnoreCase);
-                    arguments = arguments.Replace(file, name, StringComparison.OrdinalIgnoreCase);
+                        arguments = ReplacePath(arguments, file[..^name.Length], "", prefix: true);
+                    arguments = ReplacePath(arguments, file, name);
                     if (arguments.Contains(c.Repository!, StringComparison.OrdinalIgnoreCase))
                     {
                         c.Warn(c.L["\"{0}\": the parameters refer to other files on the share; the step runs from the share.", title]);
@@ -275,21 +339,34 @@ public static class PdqImporter
                 var folderOnShare = B(s, "IncludeDirectory") && cut > 0 ? file[..cut] : null;
                 if (!string.IsNullOrEmpty(folderOnShare) && Files(s, c).Any())
                     c.Warn(c.L["\"{0}\": runs in the installer's folder on the share; additional files are copied to the job folder, not beside the installer.", title]);
-                var start = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
+                var pushd = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
+                var files = Files(s, c).ToList();
                 // Ein eigener Befehl wie "msiexec /i app.msi" erwartet den Installer im Arbeitsordner, wohin PDQ ihn kopiert.
-                if (custom && file.Length > 0 && start.Length == 0)
-                    start = $"copy /y \"{file}\" . >nul && ";
+                if (custom && file.Length > 0 && pushd.Length == 0)
+                    files.Insert(0, file);
                 // Wie der Install-Schritt des Runners: ohne eigene Angabe zählen auch "Neustart nötig" (3010, 1641) als Erfolg.
                 var codes = Codes(V(s, "SuccessCodes"));
-                return new JobStep { Type = StepType.Command, Script = CopyFilesCommand(s, c) + start + command, SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] };
+                return files.Count == 0
+                    ? new JobStep { Type = StepType.Command, Script = pushd + command, SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] }
+                    : new JobStep { Type = StepType.PowerShell, Script = BatchWrapper(pushd + command, files), SuccessCodes = codes.Count > 0 ? codes : [0, 3010, 1641] };
             }
             // Auch eine einzelne Zeile ist in PDQ eine Batchdatei: "for %%F in (...)" ginge mit cmd /c nicht.
             case "Command":
-                return new JobStep { Type = StepType.PowerShell, Script = CopyFilesPowerShell(s, c) + BatchWrapper(c.Expand(V(s, "Command")).Trim()), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+                return new JobStep { Type = StepType.PowerShell, Script = BatchWrapper(c.Expand(V(s, "Command")).Trim(), Files(s, c)), SuccessCodes = Codes(V(s, "SuccessCodes")) };
             case "PowerShell":
                 if (!string.IsNullOrWhiteSpace(V(s, "CustomCommandLine")))
                     c.Warn(c.L["\"{0}\": custom PowerShell command line is ignored.", title]);
-                return new JobStep { Type = StepType.PowerShell, Script = WithFiles(CopyFilesPowerShell(s, c), c.Expand(V(s, "Script"))), SuccessCodes = Codes(V(s, "SuccessCodes")) };
+            {
+                var script = c.Expand(V(s, "Script"));
+                var files = Files(s, c).ToList();
+                // Mit Zusatzdateien als eigene Skriptdatei neben ihnen: param(...) bleibt am Anfang, $PSScriptRoot findet sie.
+                return new JobStep
+                {
+                    Type = StepType.PowerShell, SuccessCodes = Codes(V(s, "SuccessCodes")),
+                    Script = files.Count == 0 ? script : InStepFolder(files, "pdq.ps1", script, "[Text.UTF8Encoding]::new($true)",
+                        "& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script; exit $LASTEXITCODE"),
+                };
+            }
             case "FileCopy":
                 return FileCopy(s, title, c);
             case "Sleep":
@@ -335,29 +412,35 @@ public static class PdqImporter
     }
 
     /// <summary>PDQ führt Befehle als Batchdatei aus; cmd /c nimmt nur eine Zeile und kein %%F, daher schreibt PowerShell die Datei.</summary>
-    internal static string BatchWrapper(string batch) =>
-        "$batch = Join-Path $env:TEMP ('pdq-' + [guid]::NewGuid() + '.cmd')\r\n"
-        + "[IO.File]::WriteAllText($batch, @'\r\n" + batch.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n'@, [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage))\r\n"
-        + "try { & cmd.exe /d /c \"`\"$batch`\"\"; exit $LASTEXITCODE } finally { Remove-Item -LiteralPath $batch -ErrorAction SilentlyContinue }";
+    internal static string BatchWrapper(string batch, IEnumerable<string>? files = null) =>
+        InStepFolder(files ?? [], "pdq.cmd", batch, "[Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)",
+            "& cmd.exe /d /c \"`\"$script`\"\"; exit $LASTEXITCODE");
+
+    /// <summary>
+    /// PDQ legt Befehl und Zusatzdateien in einen Ordner und startet dort. Hier ein eigener Ordner je Schritt im TEMP des
+    /// ausführenden Kontos: Ein angemeldeter Benutzer darf den Jobordner des Runners nicht beschreiben, und %~dp0 bzw.
+    /// $PSScriptRoot finden die Zusatzdateien neben dem Skript.
+    /// </summary>
+    private static string InStepFolder(IEnumerable<string> files, string name, string content, string encoding, string run) =>
+        "$dir = Join-Path $env:TEMP ('pdq-' + [guid]::NewGuid())\r\n"
+        + "New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null\r\n"
+        + "try {\r\n"
+        + string.Concat(files.Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination $dir -Force -ErrorAction Stop\r\n"))
+        + $"$script = Join-Path $dir '{name}'\r\n"
+        + "[IO.File]::WriteAllText($script, @'\r\n" + content.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n'@, " + encoding + ")\r\n"
+        + "Push-Location -LiteralPath $dir\r\n"
+        + run + "\r\n"
+        + "} finally { Pop-Location -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }";
+
+    /// <summary>
+    /// Ersetzt <paramref name="path"/> nur als ganzen Pfad: davor Anfang, Leerraum, Anführungszeichen, "=", "," oder ";",
+    /// danach dasselbe oder das Ende ("settings.mst.backup" ist eine andere Datei). Mit <paramref name="prefix"/> darf der Rest eines Pfads folgen.
+    /// </summary>
+    private static string ReplacePath(string text, string path, string with, bool prefix = false) =>
+        Regex.Replace(text, @"(?<=^|[\s""'=,;])" + Regex.Escape(path) + (prefix ? "" : @"(?=$|[\s""',;])"), with.Replace("$", "$$"), RegexOptions.IgnoreCase);
 
     private static IEnumerable<string> Files(XElement s, Context c) =>
         (V(s, "Files") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(c.Expand);
-
-    /// <summary>PDQ legt zusätzliche Dateien in das Arbeitsverzeichnis; hier kopiert der Schritt sie selbst dorthin.</summary>
-    private static string CopyFilesCommand(XElement s, Context c) =>
-        string.Concat(Files(s, c).Select(f => $"copy /y \"{f}\" . >nul && "));
-
-    /// <summary>
-    /// param(...) und using müssen am Anfang eines Skripts stehen; davor kopierte Dateien brächen es. Dann läuft das Skript
-    /// als eigener Skriptblock nach dem Kopieren.
-    /// </summary>
-    private static string WithFiles(string copy, string script) =>
-        copy.Length == 0 || !Regex.IsMatch(script, @"^\s*(using\s+(namespace|module|assembly)\b|param\s*\(|\[CmdletBinding)", RegexOptions.IgnoreCase | RegexOptions.Multiline)
-            ? copy + script
-            : copy + $"& ([scriptblock]::Create({Quote(script)}))";
-
-    private static string CopyFilesPowerShell(XElement s, Context c) =>
-        string.Concat(Files(s, c).Select(f => $"Copy-Item -LiteralPath {Quote(f)} -Destination . -Force -ErrorAction Stop\r\n"));
 
     private static JobStep FileCopy(XElement s, string title, Context c)
     {
@@ -437,23 +520,24 @@ public static class PdqImporter
         ("Server2022", "10.0.20348", true), ("Windows11", "10.0.22000", false), ("Server2025", "10.0.26100", true),
     ];
 
-    private static StepConditions? Conditions(IEnumerable<XElement> package, IEnumerable<XElement> step, string title, Context c)
+    /// <summary>Jede Art Bedingung fasst nur einen Wert; mehrere (zwei Registry-Schlüssel, zwei Dateien) müssten alle gelten.</summary>
+    private static StepConditions Collect(IEnumerable<XElement> conditions, string title, Context c)
     {
-        // Jede Art Bedingung fasst nur einen Wert; mehrere (zwei Registry-Schlüssel, zwei Dateien) müssten alle gelten.
-        StepConditions Collect(IEnumerable<XElement> conditions)
+        var collected = new StepConditions();
+        foreach (var condition in conditions)
         {
-            var collected = new StepConditions();
-            foreach (var condition in conditions)
-            {
-                var one = new StepConditions();
-                Apply(one, condition, title, c);
-                Merge(collected, one, name => c.Warn(c.L["\"{0}\": condition {1} appears more than once; only the first is checked.", title, name]));
-            }
-            return collected;
+            var one = new StepConditions();
+            Apply(one, condition, title, c);
+            Merge(collected, one, name => c.Warn(c.L["\"{0}\": condition {1} appears more than once; only the first is checked.", title, name]));
         }
-        var result = Collect(step);
+        return collected;
+    }
+
+    private static StepConditions? Conditions(StepConditions fromPackage, IEnumerable<XElement> step, string title, Context c)
+    {
+        var result = Collect(step, title, c);
         // Paketweite Bedingungen gelten zusätzlich; nennen beide dasselbe, gilt die des Schritts.
-        Merge(result, Collect(package), name => c.Warn(c.L["\"{0}\": condition {1} is set on the package and the step; the step wins.", title, name]));
+        Merge(result, fromPackage, name => c.Warn(c.L["\"{0}\": condition {1} is set on the package and the step; the step wins.", title, name]));
         return result.IsEmpty ? null : result;
     }
 

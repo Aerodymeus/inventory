@@ -13,6 +13,9 @@ public static class PdqInventoryReader
     /// <param name="Software">Kurzname des Rechners → Namen der installierten Programme.</param>
     public sealed record Result(Dictionary<string, List<string>> Software, DateTime? LastScanUtc, string? Warning);
 
+    /// <summary>Summe der Rechner- und Programmnamen; ein echter Bestand braucht einen Bruchteil.</summary>
+    internal const long MaxChars = 128L << 20;
+
     public static Result Read(string path, IStringLocalizer L)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
@@ -40,14 +43,19 @@ public static class PdqInventoryReader
             // Eine Zeile je ComputerId: doppelte IDs in einer präparierten Datei vervielfachten sonst die Zeilen des Joins.
             command.CommandText = "SELECT c.Name, a.Name FROM Applications a JOIN (SELECT ComputerId, MIN(Name) AS Name FROM Computers GROUP BY ComputerId) c ON c.ComputerId = a.ComputerId WHERE a.Name IS NOT NULL AND c.Name IS NOT NULL";
             using var reader = command.ExecuteReader();
+            // Einzelwerte begrenzt RequireTables; hier zusätzlich die Summe, die gelesen und behalten wird.
+            long chars = 0;
             for (var count = 0; reader.Read(); count++)
             {
                 if (count == PdqDatabaseReader.MaxRows)
                     throw new InvalidDataException($"More than {PdqDatabaseReader.MaxRows} installed programs.");
-                var key = PdqSoftware.ComputerKey(reader.GetString(0));
+                var (computer, program) = (reader.GetString(0), reader.GetString(1));
+                if ((chars += computer.Length + program.Length) > MaxChars)
+                    throw new InvalidDataException($"More than {MaxChars} characters of installed programs.");
+                var key = PdqSoftware.ComputerKey(computer);
                 if (!software.TryGetValue(key, out var list))
                     software[key] = list = [];
-                list.Add(reader.GetString(1));
+                list.Add(program);
             }
         }
         DateTime? lastScan = null;

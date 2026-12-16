@@ -12149,4 +12149,13 @@
   <data name="PDQ Inventory backup folder (optional)" xml:space="preserve">
     <value>Sicherungsordner von PDQ Inventory (optional)</value>
   </data>
+  <data name="The export is too large to import." xml:space="preserve">
+    <value>Der Export ist zu groß für den Import.</value>
+  </data>
+  <data name="The repository path is too long." xml:space="preserve">
+    <value>Der Pfad des Repositorys ist zu lang.</value>
+  </data>
+  <data name="The package &quot;{0}&quot; was changed after the deployment started and is not approved again." xml:space="preserve">
+    <value>Das Paket „{0}“ wurde nach dem Start der Verteilung geändert und ist nicht wieder freigegeben.</value>
+  </data>
 </root>

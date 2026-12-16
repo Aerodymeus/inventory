@@ -152,9 +152,10 @@ public class PdqImportTests
         var steps = viewer.Package.Steps.Select(s => s.Definition).ToList();
         Assert.Equal(["Install", "Aufräumen", "Hinweis"], steps.Select(s => s.Name));
 
-        // Der Installer läuft direkt von der Freigabe; Zusatzdateien landen vorher im Arbeitsverzeichnis.
-        Assert.Equal(StepType.Command, steps[0].Type);
-        Assert.Equal($"copy /y \"{Repository}\\Viewer\\settings.mst\" . >nul && msiexec.exe /i \"{Repository}\\Viewer\\viewer.msi\" /qn /norestart TRANSFORMS=settings.mst", steps[0].Script);
+        // Der Installer läuft direkt von der Freigabe; Zusatzdateien liegen im Ordner des Schritts, wo er startet.
+        Assert.Equal(StepType.PowerShell, steps[0].Type);
+        Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\Viewer\\settings.mst' -Destination $dir", steps[0].Script);
+        Assert.Contains($"\r\nmsiexec.exe /i \"{Repository}\\Viewer\\viewer.msi\" /qn /norestart TRANSFORMS=settings.mst\r\n'@", steps[0].Script);
         Assert.Equal([0, 1641, 3010], steps[0].SuccessCodes);
         // Paketbedingung (Betriebssystem) und Schrittbedingung (Registry) gelten zusammen.
         Assert.Equal(@"HKLM\SOFTWARE\Viewer", steps[0].Conditions!.RegistryKeyMissing);
@@ -268,7 +269,9 @@ public class PdqImportTests
             Assert.True(rows[@"Packages\Firma\Neustart#2"].DuplicateInImport);
             Assert.Equal("Neustart (2)", rows[@"Packages\Firma\Neustart#2"].Name);
             Assert.Equal("Bundle", rows[@"Packages\Bundle"].CatalogMatch?.Name);
-            Assert.True(rows[@"Packages\Bundle"].UseCatalog);
+            // Bundle installiert selbst nichts (nur eingebettete Pakete): vorgeschlagen, aber nicht vorgewählt.
+            Assert.False(rows[@"Packages\Bundle"].UseCatalog);
+            rows[@"Packages\Bundle"].UseCatalog = true;
 
             var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
             Assert.Empty(result.Errors);
@@ -427,8 +430,9 @@ public class PdqImportTests
             var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
             var import = new PdqImportService(db, packages, catalog);
 
-            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", pdqRepo, copyFiles: true);
-            var viewer = preview.Rows.Single(r => r.Item.Package.Name == "Viewer");
+            // Direkt übersetzt: ReadAsync lehnt einen Laufwerkspfad (unter Windows der Temp-Ordner) als Repository ab, siehe A_local_repository_path_is_refused_for_xml_exports_too.
+            var item = PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(Export)), L), pdqRepo, L, copyToPackage: true).Single(i => i.Package.Name == "Viewer");
+            var viewer = new PdqImportRow { Item = item, Name = item.Package.Name };
             var install = viewer.Item.Package.Steps[0].Definition;
             Assert.Equal((StepType.Install, @"Viewer\viewer.msi", "TRANSFORMS=settings.mst"), (install.Type, install.File, install.Arguments));
 
@@ -517,7 +521,7 @@ public class PdqImportTests
     {
         var item = One(Install(@"$(Repository)\Viewer\viewer.msi").Replace("<MsiOperation>", @"<Files>\\other\share\x.mst</Files><MsiOperation>"));
         Assert.Empty(item.Files);
-        Assert.Equal(StepType.Command, item.Package.Steps[0].Definition.Type);
+        Assert.Contains(@"Copy-Item -LiteralPath '\\other\share\x.mst'", item.Package.Steps[0].Definition.Script);
         Assert.Contains(item.Warnings, w => w.Contains("outside the repository; the step runs from the share"));
     }
 
@@ -559,13 +563,18 @@ public class PdqImportTests
         Assert.EndsWith("exit $LASTEXITCODE", script);
     }
 
-    /// <summary>param(...) muss am Anfang stehen; die Dateien werden davor kopiert und das Skript als eigener Block gestartet.</summary>
+    /// <summary>
+    /// Mit Zusatzdateien liegt das Skript als eigene Datei neben ihnen, in einem Ordner im TEMP des ausführenden Kontos:
+    /// param(...) bleibt am Anfang, $PSScriptRoot findet die Dateien, und ein angemeldeter Benutzer darf dort schreiben.
+    /// </summary>
     [Fact]
-    public void Scripts_with_a_param_block_run_after_the_copy_as_their_own_block()
+    public void Scripts_with_files_run_as_their_own_file_beside_them()
     {
         var script = Step($"""<PowerShellStep><Script>param($a)\nWrite-Output $a</Script><Files>{Repository}\x.txt</Files><Title>S</Title><TypeName>PowerShell</TypeName><IsEnabled value="true" /></PowerShellStep>""").Script;
-        Assert.StartsWith("Copy-Item", script);
-        Assert.Contains("& ([scriptblock]::Create('param($a)", script);
+        Assert.StartsWith("$dir = Join-Path $env:TEMP", script);
+        Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\x.txt' -Destination $dir", script);
+        Assert.Contains("@'\r\nparam($a)", script);
+        Assert.Contains("-File $script; exit $LASTEXITCODE", script);
     }
 
     [Fact]
@@ -823,7 +832,8 @@ public class PdqImportTests
     public void A_custom_install_command_finds_the_installer_in_its_folder()
     {
         var script = Step(Install(@"$(Repository)\App\app.msi").Replace("<MsiOperation>", "<CustomCommandLine>msiexec /i app.msi /qn</CustomCommandLine><MsiOperation>")).Script;
-        Assert.Equal($"copy /y \"{Repository}\\App\\app.msi\" . >nul && msiexec /i app.msi /qn", script);
+        Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\App\\app.msi' -Destination $dir", script);
+        Assert.Contains("\r\nmsiexec /i app.msi /qn\r\n'@", script);
     }
 
     [Theory]
@@ -868,6 +878,71 @@ public class PdqImportTests
                     """);
                 Exec(db, "INSERT INTO CommandSteps VALUES (1, @p0)", new string('x', 1 << 20));
                 Exec(db, "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 100) INSERT INTO Packages SELECT x, 1, 'P' || x, 'Packages\\P' || x FROM n");
+            }
+            Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Nur ganze Pfade: settings.mst.backup ist nicht die mitkopierte settings.mst und bleibt auf der Freigabe.</summary>
+    [Fact]
+    public void Parameters_are_remapped_only_for_whole_paths()
+    {
+        var item = One(Install(@"$(Repository)\Viewer\viewer.msi")
+            .Replace("<MsiOperation>", @"<Files>$(Repository)\Common\settings.mst</Files><Parameters>TRANSFORMS=""$(Repository)\Common\settings.mst.backup""</Parameters><MsiOperation>"));
+        Assert.Empty(item.Files);
+        Assert.Contains(item.Warnings, w => w.Contains("parameters refer to other files on the share"));
+    }
+
+    /// <summary>%~dp0 zeigt auf den Ordner des Schritts, in dem auch die Zusatzdateien liegen.</summary>
+    [Fact]
+    public void Batch_files_and_additional_files_share_a_folder()
+    {
+        var script = Step($"""<CommandStep><Command>call "%~dp0helper.cmd"</Command><Files>{Repository}\helper.cmd</Files><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>""").Script;
+        Assert.Contains($"Copy-Item -LiteralPath '{Repository}\\helper.cmd' -Destination $dir", script);
+        Assert.Contains("$script = Join-Path $dir 'pdq.cmd'", script);
+        Assert.Contains("Push-Location -LiteralPath $dir", script);
+    }
+
+    [Fact]
+    public void Packages_inside_packages_are_rejected()
+    {
+        var xml = """<AdminArsenal.Export Code="PDQDeploy"><Package><Name><Package><Name>x</Name></Package></Name></Package></AdminArsenal.Export>""";
+        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(xml)), L));
+    }
+
+    [Fact]
+    public void Too_many_packages_are_rejected_before_mapping()
+    {
+        var xml = "<AdminArsenal.Export Code=\"PDQDeploy\">" + string.Concat(Enumerable.Repeat("<Package/>", PdqImporter.MaxPackages + 1)) + "</AdminArsenal.Export>";
+        Assert.Throws<InvalidDataException>(() => PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(xml)), L));
+    }
+
+    /// <summary>Viele kurze $(Repository) auf einen langen Pfad: die Summe nach dem Ersetzen ist begrenzt.</summary>
+    [Fact]
+    public void Repository_expansion_is_limited()
+    {
+        var steps = string.Concat(Enumerable.Repeat("""<CommandStep><Command>$(Repository)</Command><Title>c</Title><TypeName>Command</TypeName><IsEnabled value="true" /></CommandStep>""", 70_000));
+        var xml = $"""<AdminArsenal.Export Code="PDQDeploy"><Package><Name>P</Name><Path>Packages\P</Path><PackageDefinition><Steps type="list">{steps}</Steps></PackageDefinition></Package></AdminArsenal.Export>""";
+        var packages = PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(xml)), L);
+        Assert.Throws<InvalidDataException>(() => PdqImporter.Map(packages, @"\\pdq\" + new string('r', PdqImporter.MaxRepositoryLength - 10), L));
+        Assert.Throws<InvalidDataException>(() => PdqImporter.Map(packages, new string('r', PdqImporter.MaxRepositoryLength + 1), L));
+    }
+
+    [Fact]
+    public void Database_values_are_limited_before_they_are_read()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pdq-{Guid.NewGuid():N}.db");
+        try
+        {
+            BuildDatabase(path, XDocument.Parse(Export).Descendants("Package").ToList());
+            using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                db.Open();
+                Exec(db, "UPDATE SystemVariables SET Value = @p0", new string('r', PdqDatabaseReader.MaxValueLength + 1));
             }
             Assert.Throws<InvalidDataException>(() => PdqDatabaseReader.Read(path, L));
         }

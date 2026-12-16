@@ -145,12 +145,15 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         foreach (var argument in new[] { packed, "-F:*", folder })
             start.ArgumentList.Add(argument);
         using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException(L["The backup could not be unpacked."]);
+        // Beide Ausgaben gleichzeitig lesen: ein volles, ungelesenes Rohr hielte expand.exe an.
         var output2 = process.StandardOutput.ReadToEndAsync(ct);
+        var errors = process.StandardError.ReadToEndAsync(ct);
         await process.WaitForExitAsync(ct);
+        var message = string.Join(" ", new[] { await output2, await errors }.Select(t => t.Trim()).Where(t => t.Length > 0));
         // expand.exe benennt die Datei nach dem Archiv (backup.cab), nicht nach ihrem Namen darin; es ist die einzige.
         var database = Directory.GetFiles(folder).MaxBy(f => new FileInfo(f).Length);
         if (process.ExitCode != 0 || database is null)
-            throw new InvalidOperationException(L["The backup could not be unpacked: {0}", (await output2).Trim()]);
+            throw new InvalidOperationException(L["The backup could not be unpacked: {0}", message]);
         File.Move(database, target, overwrite: true);
     }
 

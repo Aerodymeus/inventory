@@ -784,19 +784,36 @@ public sealed class PackageTests : IDisposable
         Assert.True(await _packages.ApproveIfUnchangedAsync(p.Id, "danach", after.ModifiedUtc));
     }
 
-    /// <summary>Zwei Importe schreiben gleichzeitig: erst wenn beide fertig sind, ist die Freigabe wieder möglich.</summary>
+    /// <summary>
+    /// Zwei Schreiber desselben Pakets laufen nacheinander (sonst Schritte des einen mit Dateien des anderen); die Freigabe
+    /// bleibt gesperrt, bis auch der wartende fertig ist.
+    /// </summary>
     [Fact]
-    public async Task Approval_stays_blocked_until_the_last_file_change_ends()
+    public async Task File_changes_of_one_package_run_one_after_another()
     {
         var p = await _packages.SaveAsync(null, "P", null, null);
         await _packages.SaveStepAsync(p.Id, null, Command("p"), null);
 
         var first = await _packages.BeginFileChangeAsync(p.Id);
-        var second = await _packages.BeginFileChangeAsync(p.Id);
+        var waiting = _packages.BeginFileChangeAsync(p.Id);
+        await Task.Delay(100);
+        Assert.False(waiting.IsCompleted);
         await first.DisposeAsync();
+        var second = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ApproveAsync(p.Id, "währenddessen"));
         await second.DisposeAsync();
         await _packages.ApproveAsync(p.Id, "danach");
+    }
+
+    /// <summary>Ohne Aufheben vorab und ohne Änderung bleibt die Freigabe (ein abgelehntes Ersetzen nimmt sie nicht weg).</summary>
+    [Fact]
+    public async Task A_file_change_without_revoke_keeps_the_approval()
+    {
+        var p = await _packages.SaveAsync(null, "P", null, null);
+        await _packages.SaveStepAsync(p.Id, null, Command("p"), null);
+        await _packages.ApproveAsync(p.Id, "vorher");
+        await (await _packages.BeginFileChangeAsync(p.Id, revokeFirst: false)).DisposeAsync();
+        Assert.True((await _packages.GetAsync(p.Id))!.IsApproved);
     }
 
     [Fact]

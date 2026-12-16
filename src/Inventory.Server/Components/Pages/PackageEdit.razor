@@ -341,14 +341,17 @@
         _canEdit = await Access.CanAsync(Permissions.PackagesEdit);
         await ReloadAsync();
         _loaded = true;
-        LoadForm();
     }
+
+    /// <summary>Stand (Änderungszeit), den die Eingabefelder und die Erkennung zeigen.</summary>
+    private DateTime? _formUtc;
 
     /// <summary>Übernimmt den geladenen Stand in die Eingabefelder; ungespeicherte Eingaben gehen dabei verloren.</summary>
     private void LoadForm()
     {
         if (_package is not null)
         {
+            _formUtc = _package.ModifiedUtc;
             _name = _package.Name;
             _version = _package.Version;
             _description = _package.Description;
@@ -367,6 +370,10 @@
         _credentials = _package?.Steps.Any(s => s.Definition.CredentialId is not null) == true ? await CredentialService.ListAsync() : [];
         var used = _package?.Dependencies.Select(d => d.RequiredPackageId).ToHashSet() ?? [];
         _candidates = _package is null ? [] : (await PackageService.ListAsync()).Where(p => p.Id != Id && !used.Contains(p.Id)).ToList();
+        // Freigegeben wird der Stand mit dieser Änderungszeit; ist sie weiter (eigenes Speichern oder ein Import dazwischen),
+        // zeigen auch alle Felder diesen Stand, sonst gäbe ein Klick einen ungesehenen frei.
+        if (_package is not null && _package.ModifiedUtc != _formUtc)
+            LoadForm();
     }
 
     private async Task SaveNoticeAsync()
@@ -435,9 +442,7 @@
             if (!await PackageService.ApproveIfUnchangedAsync(Id, await Audit.UserNameAsync(), _package!.ModifiedUtc))
             {
                 Snackbar.Add(L["The package was changed in the meantime. Check it again before approving."], Severity.Warning);
-                // Auch die Eingabefelder und die Erkennung: sonst gäbe der nächste Klick den neuen Stand frei, während der alte zu sehen ist.
                 await ReloadAsync();
-                LoadForm();
                 return;
             }
         }
@@ -585,8 +590,8 @@
                     continue;
                 }
                 await using var stream = file.OpenReadStream(MaxUploadBytes);
-                await PackageService.RevokeApprovalAsync(Id);
-                await PackageService.Repository.SaveAsync(Id, Path.GetFileName(file.Name), stream);
+                await using (await PackageService.BeginFileChangeAsync(Id))
+                    await PackageService.Repository.SaveAsync(Id, Path.GetFileName(file.Name), stream);
                 await Audit.LogAsync(L["Package file uploaded"], $"{_package!.Name}: {file.Name} ({Display.FileSize(file.Size)})");
             }
         }
@@ -605,8 +610,8 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await PackageService.RevokeApprovalAsync(Id);
-        PackageService.Repository.Delete(Id, file.RelativePath);
+        await using (await PackageService.BeginFileChangeAsync(Id))
+            PackageService.Repository.Delete(Id, file.RelativePath);
         _ = Audit.LogAsync(L["Package file deleted"], $"{_package!.Name}: {file.RelativePath}");
         await ReloadAsync();
     }

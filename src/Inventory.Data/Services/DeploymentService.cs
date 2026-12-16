@@ -239,6 +239,24 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         return built;
     }
 
+    /// <summary>
+    /// Baut den Job für eine Fortsetzung (Wiederholen, Pilot-Freigabe, nach Neustart oder Aufschub) neu aus dem aktuellen
+    /// Paket. Wurde das Paket oder ein eingebettetes seit dem Start geändert und nicht wieder freigegeben (z. B. durch einen
+    /// Import ersetzt), läuft dieser ungeprüfte Stand nicht; ein unverändert ungeprüftes Paket läuft weiter wie gestartet.
+    /// </summary>
+    private async Task<BuiltJob> ContinueAsync(Deployment deployment, CancellationToken ct)
+    {
+        var packageId = deployment.PackageId ?? throw new InvalidOperationException(L["The package was deleted"]);
+        var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var changed = await db.Packages.AsNoTracking()
+            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ModifiedUtc > deployment.CreatedUtc)
+            .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
+        if (changed is not null)
+            throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
+        return built;
+    }
+
     private void Launch(Deployment deployment, IReadOnlyList<DeploymentTarget> targets, BuiltJob built, bool checkOnline)
     {
         var cts = new CancellationTokenSource();
@@ -340,9 +358,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             {
                 try
                 {
-                    built = deployment.PackageId is { } packageId
-                        ? await BuildAsync(packageId, deployment.ScanAfter, ct)
-                        : throw new InvalidOperationException(L["The package was deleted"]);
+                    built = await ContinueAsync(deployment, ct);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
                 {
@@ -442,9 +458,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             {
                 try
                 {
-                    built = deployment.PackageId is { } packageId
-                        ? await BuildAsync(packageId, deployment.ScanAfter, ct)
-                        : throw new InvalidOperationException(L["The package was deleted"]);
+                    built = await ContinueAsync(deployment, ct);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
                 {
@@ -570,9 +584,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             BuiltJob built;
             try
             {
-                built = deployment.PackageId is { } packageId
-                    ? await BuildAsync(packageId, deployment.ScanAfter, ct)
-                    : throw new InvalidOperationException(L["The package was deleted"]);
+                built = await ContinueAsync(deployment, ct);
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {
@@ -920,9 +932,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             BuiltJob built;
             try
             {
-                built = deployment.PackageId is { } packageId
-                    ? await BuildAsync(packageId, deployment.ScanAfter, ct)
-                    : throw new InvalidOperationException(L["The package was deleted"]);
+                built = await ContinueAsync(deployment, ct);
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
             {

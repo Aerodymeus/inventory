@@ -25,6 +25,8 @@ public static class PdqDatabaseReader
     /// braucht einen Bruchteil davon.
     /// </summary>
     internal const int MaxDeployRows = 200_000;
+    /// <summary>Höchstlänge eines einzelnen Werts, geprüft in SQLite, bevor ihn der Leser in den Speicher holt.</summary>
+    internal const int MaxValueLength = 1 << 20;
     internal const long MaxDeployChars = 64L << 20;
 
     private sealed class Budget(string invalid)
@@ -56,6 +58,17 @@ public static class PdqDatabaseReader
             // Berechnete Spalten (hidden 2 und 3) wertet SQLite beim Lesen aus, auch schreibgeschützt: beliebig große Werte.
             command.CommandText = "SELECT COUNT(*) FROM pragma_table_xinfo($name) WHERE hidden <> 0";
             if (Convert.ToInt64(command.ExecuteScalar()) != 0)
+                throw new InvalidDataException(invalid);
+            // Ein einzelner riesiger Wert landete beim Lesen ganz im Speicher, bevor ein Budget greift.
+            command.CommandText = "SELECT name FROM pragma_table_info($name)";
+            var columns = new List<string>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    columns.Add(reader.GetString(0));
+            if (columns.Count == 0)
+                continue;
+            command.CommandText = $"SELECT 1 FROM \"{name}\" WHERE {string.Join(" OR ", columns.Select(c => $"length(\"{c.Replace("\"", "\"\"")}\") > {MaxValueLength}"))} LIMIT 1";
+            if (command.ExecuteScalar() is not null)
                 throw new InvalidDataException(invalid);
         }
     }

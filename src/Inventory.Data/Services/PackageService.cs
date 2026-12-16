@@ -40,20 +40,27 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
 
     public PackageRepository Repository => repository;
 
-    /// <summary>Pakete, deren Dateien gerade geschrieben werden, mit Anzahl der Schreiber; geprüft und gezählt unter <see cref="ApprovalLock"/>.</summary>
+    /// <summary>Pakete, deren Dateien gerade geschrieben werden, mit Anzahl der Schreiber (auch wartender); geprüft und gezählt unter <see cref="ApprovalLock"/>.</summary>
     private readonly Dictionary<int, int> FilesChanging = [];
+    /// <summary>Je Paket ein Schreiber zur Zeit; der Eintrag lebt, solange <see cref="FilesChanging"/> das Paket zählt.</summary>
+    private readonly Dictionary<int, SemaphoreSlim> Writers = [];
     private readonly SemaphoreSlim ApprovalLock = new(1, 1);
 
     /// <summary>
-    /// Sperrt die Freigabe, solange Dateien des Pakets geschrieben werden, und hebt sie davor und danach auf. Eine Freigabe, die
-    /// schon läuft, endet vor dem Eintragen und wird dann aufgehoben; eine spätere scheitert, bis der letzte Schreiber fertig ist.
+    /// Sperrt die Freigabe, solange Dateien des Pakets geschrieben werden, und lässt nur einen Schreiber zur Zeit zu: zwei
+    /// Importe ergäben sonst die Schritte des einen mit den Dateien des anderen. Hebt die Freigabe davor (außer mit
+    /// <paramref name="revokeFirst"/> = false) und danach auf, Letzteres nur bei <see cref="FileChange.Revoke"/>. Eine Freigabe,
+    /// die schon läuft, endet vor dem Eintragen; eine spätere scheitert, bis der letzte Schreiber fertig ist.
     /// </summary>
-    public async Task<IAsyncDisposable> BeginFileChangeAsync(int id, CancellationToken ct = default)
+    public async Task<FileChange> BeginFileChangeAsync(int id, CancellationToken ct = default, bool revokeFirst = true)
     {
+        SemaphoreSlim? writer;
         await ApprovalLock.WaitAsync(ct);
         try
         {
             FilesChanging[id] = FilesChanging.GetValueOrDefault(id) + 1;
+            if (!Writers.TryGetValue(id, out writer))
+                Writers[id] = writer = new SemaphoreSlim(1, 1);
         }
         finally
         {
@@ -61,38 +68,64 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         }
         try
         {
-            await RevokeApprovalAsync(id, ct);
+            await writer.WaitAsync(ct);
+        }
+        catch
+        {
+            await EndFileChangeAsync(id);
+            throw;
+        }
+        try
+        {
+            if (revokeFirst)
+                await RevokeApprovalAsync(id, ct);
         }
         catch
         {
             // Ohne zurückgegebene Sperre gäbe sie sonst niemand frei, und das Paket bliebe bis zum Neustart gesperrt.
+            writer.Release();
             await EndFileChangeAsync(id);
             throw;
         }
-        return new FileChange(this, id);
+        return new FileChange(this, id, writer) { Revoke = revokeFirst };
     }
 
     private async Task EndFileChangeAsync(int id)
     {
         await ApprovalLock.WaitAsync();
         if (FilesChanging[id] == 1)
+        {
             FilesChanging.Remove(id);
+            Writers.Remove(id);
+        }
         else
             FilesChanging[id]--;
         ApprovalLock.Release();
     }
 
-    private sealed class FileChange(PackageService service, int id) : IAsyncDisposable
+    /// <summary>Laufende Dateiänderung aus <see cref="BeginFileChangeAsync"/>; endet mit DisposeAsync.</summary>
+    public sealed class FileChange : IAsyncDisposable
     {
+        private readonly PackageService _service;
+        private readonly int _id;
+        private readonly SemaphoreSlim _writer;
+
+        internal FileChange(PackageService service, int id, SemaphoreSlim writer) => (_service, _id, _writer) = (service, id, writer);
+
+        /// <summary>Am Ende die Freigabe aufheben; false, solange sich nichts geändert hat (z. B. ein abgelehntes Ersetzen).</summary>
+        public bool Revoke { get; set; }
+
         public async ValueTask DisposeAsync()
         {
             try
             {
-                await service.RevokeApprovalAsync(id, CancellationToken.None);
+                if (Revoke)
+                    await _service.RevokeApprovalAsync(_id, CancellationToken.None);
             }
             finally
             {
-                await service.EndFileChangeAsync(id);
+                _writer.Release();
+                await _service.EndFileChangeAsync(_id);
             }
         }
     }

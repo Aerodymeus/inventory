@@ -223,7 +223,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             }
             // Nur gleiche Namen nach dem Bereinigen: "WinRAR Lizenz" ist kein WinRAR-Installer, "Java 10" kein "Java 8".
             row.CatalogMatch = candidates.FirstOrDefault(e => SameProgram(row.Item.Package.Name, e.Name));
-            row.UseCatalog = row.CatalogMatch is not null;
+            // Nur vorgewählt, wenn das PDQ-Paket etwas installiert: ein Deinstallationspaket "Viewer" würde sonst zum Installer.
+            row.UseCatalog = row.CatalogMatch is not null && row.Item.Installs && !PdqSoftware.IsRemover(row.Item.Package.Name);
         }
     }
 
@@ -322,9 +323,12 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                         return;
                     }
                     // Die Sperre gilt ab dem neuen Stand bis zum Ende des Kopierens: neue Schritte mit alten Dateien sind nicht freizugeben.
-                    await using (await packages.BeginFileChangeAsync(row.Existing.Id, ct))
+                    // Ohne Aufheben vorab: scheitert das Ersetzen (z. B. an einem Kreis), behält der alte Stand seine Freigabe.
+                    // ReplaceAsync hebt sie mit dem neuen Stand zusammen auf.
+                    await using (var change = await packages.BeginFileChangeAsync(row.Existing.Id, ct, revokeFirst: false))
                     {
                         await packages.ReplaceAsync(row.Existing.Id, draft, ct);
+                        change.Revoke = true;
                         ids[row.Item] = row.Existing.Id;
                         changed.Add(L["{0} (replaced)", row.Name]);
                         await CopyFilesAsync(row, row.Existing.Id, errors, ct);

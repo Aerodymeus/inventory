@@ -43,12 +43,11 @@ public static class PackageEndpoints
                 limit.MaxRequestBodySize = null;
             try
             {
-                // Andere Dateien als die freigegebenen: die Freigabe gilt nicht mehr. Zuerst zurückziehen, dann ändern,
-                // damit kein gleichzeitig gestartetes Deployment die neue Datei mit der alten Freigabe mitnimmt.
-                await packages.RevokeApprovalAsync(id, ct);
+                // Andere Dateien als die freigegebenen: die Freigabe gilt nicht mehr. Zurückgezogen davor (kein gleichzeitig
+                // gestartetes Deployment nimmt die neue Datei mit der alten Freigabe mit) und danach; dazwischen weder Freigabe
+                // noch ein anderer Schreiber wie der PDQ-Import.
+                await using var change = await packages.BeginFileChangeAsync(id, ct);
                 await packages.Repository.SaveAsync(id, path, http.Request.Body, ct);
-                // Und danach: ein während des Hochladens angesehener Stand darf nicht mit der neuen Datei freigegeben werden.
-                await packages.RevokeApprovalAsync(id, ct);
             }
             catch (ArgumentException ex)
             {
