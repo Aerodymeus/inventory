@@ -263,6 +263,20 @@ public sealed class PhasedRolloutTests : IDisposable
         Assert.All(stopped.Targets.Where(t => !t.Pilot), t => Assert.Equal(TargetStatus.Cancelled, t.Status));
     }
 
+    /// <summary>Wurde vor dem Start ersetzt und danach zurückgeholt, wechselt der Inhalt ebenfalls ungeprüft.</summary>
+    [Fact]
+    public async Task A_package_restored_after_the_start_does_not_continue_until_approved_again()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        await _packages.ReplaceAsync(package, Draft("neu"));
+        var first = await StartAsync(package, computers, pilot, holdHours: 24);
+        Assert.True(await _packages.UndoReplaceAsync(package));
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(0, await _deployments.ReleasePilotsAsync());
+        Assert.Contains("was changed after the deployment started", (await _deployments.GetAsync(first.Id))!.StopReason);
+    }
+
     [Fact]
     public async Task A_replaced_package_approved_again_continues()
     {

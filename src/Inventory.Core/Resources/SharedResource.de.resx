@@ -12158,4 +12158,13 @@
   <data name="The repository {0} is not a share path (\\server\share). Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved." xml:space="preserve">
     <value>Das Repository {0} ist kein Freigabepfad (\\server\freigabe). Den Freigabepfad als $(Repository) eintragen; bis dahin wird nichts kopiert und $(Repository) bleibt unaufgelöst.</value>
   </data>
+  <data name="Unsaved changes: save them first, the approval covers only the saved state." xml:space="preserve">
+    <value>Ungespeicherte Änderungen: erst speichern, die Freigabe gilt nur dem gespeicherten Stand.</value>
+  </data>
+  <data name="{0}: the installer {1} is missing in the copied folder." xml:space="preserve">
+    <value>{0}: Der Installer {1} fehlt im kopierten Ordner.</value>
+  </data>
+  <data name="The package is being deployed right now; replace it when the running deployments are done." xml:space="preserve">
+    <value>Das Paket wird gerade verteilt; ersetzen Sie es, wenn die laufenden Deployments fertig sind.</value>
+  </data>
 </root>

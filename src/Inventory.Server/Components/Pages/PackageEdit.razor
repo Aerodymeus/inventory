@@ -45,12 +45,12 @@
         else
         {
             <span>@L["Not approved: operators and schedules cannot deploy this package. Every change to steps, detection or files withdraws the approval."]</span>
-            <Permitted Key="@Permissions.PackagesApprove"><MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_package.Steps.Count == 0)" OnClick="ApproveAsync">@L["Approve"]</MudButton></Permitted>
+            <Permitted Key="@Permissions.PackagesApprove"><MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_package.Steps.Count == 0 || Dirty)" Title="@(Dirty ? L["Unsaved changes: save them first, the approval covers only the saved state."] : null)" OnClick="ApproveAsync">@L["Approve"]</MudButton></Permitted>
         }
     </MudStack>
 </MudAlert>
 
-@if (_package.ReplacedUtc is not null)
+@if (_package.ReplacedDefinition is not null)
 {
     <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
@@ -339,12 +339,24 @@
     {
         _mayDeployUnapproved = await Access.CanAsync(Permissions.PackagesApprove);
         _canEdit = await Access.CanAsync(Permissions.PackagesEdit);
+        // Ein anderes Paket auf derselben Seite: nichts von den Eingaben des vorigen übernehmen.
+        if (Id != _formId)
+            (_formId, _shown, _formUtc) = (Id, null, null);
         await ReloadAsync();
         _loaded = true;
     }
 
-    /// <summary>Stand (Änderungszeit), den die Eingabefelder und die Erkennung zeigen.</summary>
+    /// <summary>Stand (Änderungszeit), den die Eingabefelder und die Erkennung zeigen, und das Paket, zu dem sie gehören.</summary>
     private DateTime? _formUtc;
+    private int? _formId;
+
+    /// <summary>Ungespeicherte Eingaben: eine Freigabe gälte dem gespeicherten Stand, nicht dem angezeigten.</summary>
+    private bool Dirty => _shown is { } s && (!Same(s.Name, _name) || !Same(s.Version, _version) || !Same(s.Description, _description) || !Same(s.Folder, _folder)
+        || s.AskUser != _askUser || s.MaxDeferrals != _maxDeferrals || s.DeferMinutes != _deferMinutes
+        || s.Detection != JobJson.Serialize(_detection) || s.Verify != _verify);
+
+    // Ein geleertes Textfeld liefert "" statt null.
+    private static bool Same(string? a, string? b) => (a ?? "") == (b ?? "");
 
     /// <summary>Werte, wie sie zuletzt geladen wurden; ein Feld, das davon abweicht, hat der Benutzer geändert.</summary>
     private (string Name, string? Version, string? Description, string? Folder, bool AskUser, int MaxDeferrals, int DeferMinutes, string Detection, bool Verify)? _shown;
@@ -446,6 +458,11 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesApprove))
             return;
+        if (Dirty)
+        {
+            Snackbar.Add(L["Unsaved changes: save them first, the approval covers only the saved state."], Severity.Warning);
+            return;
+        }
         // Nur den angezeigten Stand: hat ein Import oder Wiederherstellen das Paket inzwischen geändert, erst neu ansehen.
         try
         {

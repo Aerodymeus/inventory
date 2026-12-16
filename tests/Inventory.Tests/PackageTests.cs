@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Inventory.Contracts;
 using Inventory.Core.Abstractions;
 using Inventory.Core.Model;
@@ -713,6 +714,32 @@ public sealed class PackageTests : IDisposable
         }
     }
 
+    /// <summary>Laufende Ziele lesen die Dateien des Pakets (auch eines eingebetteten); ersetzt wird erst danach.</summary>
+    [Fact]
+    public async Task A_package_in_a_running_deployment_is_not_replaced()
+    {
+        var inner = await _packages.SaveAsync(null, "Innen", null, null);
+        await _packages.SaveStepAsync(inner.Id, null, Command("innen"), null);
+        var outer = await _packages.SaveAsync(null, "Außen", null, null);
+        await _packages.SaveStepAsync(outer.Id, null, Command("innen"), inner.Id);
+        var computer = (await _computers.ImportAsync("PC1"))[0];
+        int deploymentId;
+        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
+        {
+            var deployment = new Deployment { PackageId = outer.Id, PackageName = "Außen", Targets = [new DeploymentTarget { ComputerId = computer.Id, ComputerName = "PC1", Status = TargetStatus.Running }] };
+            db.Deployments.Add(deployment);
+            await db.SaveChangesAsync();
+            deploymentId = deployment.Id;
+        }
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ReplaceAsync(inner.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] }));
+        Assert.Contains("being deployed right now", refused.Message);
+
+        await using (var db = await ((IDbContextFactory<InventoryDbContext>)_db).CreateDbContextAsync())
+            await db.DeploymentTargets.Where(t => t.DeploymentId == deploymentId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TargetStatus.Succeeded));
+        await _packages.ReplaceAsync(inner.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+    }
+
     [Fact]
     public async Task Replacing_keeps_a_shadow_copy_that_can_be_restored_until_the_next_approval()
     {
@@ -738,12 +765,15 @@ public sealed class PackageTests : IDisposable
         Assert.Equal(["alt"], restored.Steps.Select(s => s.Definition.Name));
         Assert.Equal([other.Id], restored.Dependencies.Select(d => d.RequiredPackageId));
         Assert.Null(restored.ReplacedDefinition);
+        // Der Wechsel zurück ist für laufende Deployments ebenso ungeprüft wie der Import: die Zeit bleibt bis zur Freigabe.
+        Assert.True(restored.ReplacedUtc >= replaced.ReplacedUtc);
         Assert.False(await _packages.UndoReplaceAsync(package.Id));
 
         // Mit der Freigabe verschwindet die Kopie.
         await _packages.ReplaceAsync(package.Id, new Package { Name = "egal", Steps = [new PackageStep { Definition = Command("neu") }] });
         await _packages.ApproveAsync(package.Id, "admin");
         Assert.Null((await _packages.GetAsync(package.Id))!.ReplacedDefinition);
+        Assert.Null((await _packages.GetAsync(package.Id))!.ReplacedUtc);
         Assert.False(await _packages.UndoReplaceAsync(package.Id));
     }
 

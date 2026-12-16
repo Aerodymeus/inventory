@@ -162,12 +162,12 @@ public class PdqUploadSecurityTests
             var packages = new PackageService(db, new PackageRepository(repoDir));
             var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
             var import = new PdqImportService(db, packages, catalog);
-            var preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "evil.xml", pdqRepo, copyFiles: true);
-
-            var result = await import.ImportAsync(preview.Rows, new AuditActor("admin"));
-            // Der Schritt muss tatsächlich gelesen worden sein, sonst prüft der Test nichts.
-            Assert.Single(Assert.Single(preview.Rows).Item.Package.Steps);
-            Assert.Empty(preview.Rows[0].Item.Files);
+            // Direkt übersetzt: ReadAsync nähme den lokalen Temp-Ordner nicht als Repository an, und ohne Repository prüfte der Test nichts.
+            var item = Assert.Single(PdqImporter.Map(PdqImporter.ReadXml(new MemoryStream(Encoding.UTF8.GetBytes(xml)), L), pdqRepo, L, copyToPackage: true));
+            var result = await import.ImportAsync([new PdqImportRow { Item = item, Name = item.Package.Name }], new AuditActor("admin"));
+            // Der Schritt muss tatsächlich gelesen und $(Repository) ersetzt worden sein, sonst prüft der Test nichts.
+            Assert.Contains(pdqRepo, Assert.Single(item.Package.Steps).Definition.Script);
+            Assert.Empty(item.Files);
             var id = (await packages.ListAsync()).Single().Id;
             Assert.Empty(packages.Repository.List(id));
             Assert.False(File.Exists(Path.Combine(repoDir, "pwned.msi")), "Datei außerhalb des Paketordners angelegt");
@@ -242,8 +242,11 @@ public class PdqUploadSecurityTests
     }
 
     /// <summary>Wie bei der Datenbank: ein Laufwerkspfad gälte auf den Zielrechnern bzw. dem Inventory-Server, nicht auf dem PDQ-Server.</summary>
-    [Fact]
-    public async Task A_local_repository_path_is_refused_for_xml_exports_too()
+    [Theory]
+    [InlineData(@"C:\ProgramData\Admin Arsenal\PDQ Deploy\Repository")]
+    [InlineData(@"\\?\C:\Repository")]
+    [InlineData(@"\\.\C:\Repository")]
+    public async Task A_local_repository_path_is_refused_for_xml_exports_too(string local)
     {
         using var db = new TestDb();
         var repoDir = Directory.CreateTempSubdirectory("inventory-sec-").FullName;
@@ -252,7 +255,7 @@ public class PdqUploadSecurityTests
             var packages = new PackageService(db, new PackageRepository(repoDir));
             var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
             var xml = """<AdminArsenal.Export Code="PDQDeploy"><Package><Name>P</Name><Path>Packages\P</Path><PackageDefinition><Steps type="list"><InstallStep><FileName>$(Repository)\a.msi</FileName><TypeName>Install</TypeName><Title>I</Title></InstallStep></Steps></PackageDefinition></Package></AdminArsenal.Export>""";
-            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "export.xml", @"C:\ProgramData\Admin Arsenal\PDQ Deploy\Repository", copyFiles: true);
+            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "export.xml", local, copyFiles: true);
             Assert.Null(preview.Repository);
             Assert.Contains("is not a share path", preview.Warning);
             Assert.Empty(Assert.Single(preview.Rows).Item.Files);

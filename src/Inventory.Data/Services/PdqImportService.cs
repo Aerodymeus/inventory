@@ -59,7 +59,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         // jedem Zielrechner bzw. dem Inventory-Server für dessen eigene Platte, nicht für die des PDQ-Servers.
         string? Usable(string? path)
         {
-            if (path is null || Regex.IsMatch(path, @"^\\\\[^\\/]+[\\/][^\\/]+"))
+            // \\?\ und \\.\ sind Gerätepfade auf dem lokalen Rechner, keine Freigabe.
+            if (path is null || Regex.IsMatch(path, @"^\\\\(?![?.][\\/])[^\\/]+[\\/][^\\/]+"))
                 return path;
             warning = string.Join(" ", new[] { warning, L["The repository {0} is not a share path (\\\\server\\share). Enter its share path as $(Repository); until then nothing is copied and $(Repository) stays unresolved.", path].Value }.OfType<string>());
             return null;
@@ -272,15 +273,18 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 errors.Add(L["{0}: nested too deeply.", row.Name]);
                 return;
             }
-            foreach (var nested in row.Item.Nested)
-                if (nested.Target is { } target && byItem.TryGetValue(target, out var targetRow))
-                    await ImportRowAsync(targetRow, path);
+            // Mit gewähltem Bibliothekspaket gilt die Konfliktwahl nicht; der Dialog blendet sie dann auch aus.
+            var fromCatalog = row.UseCatalog && row.CatalogMatch is not null;
+            // Was nicht angelegt wird, braucht seine eingebetteten Pakete nicht vorher: erst prüfen, dann absteigen.
+            var skip = !row.Selected || (row.HasConflict && row.Action == PdqConflict.Skip && !fromCatalog);
+            if (!skip && !fromCatalog)
+                foreach (var nested in row.Item.Nested)
+                    if (nested.Target is { } target && byItem.TryGetValue(target, out var targetRow))
+                        await ImportRowAsync(targetRow, path);
             path.Remove(row);
             done.Add(row);
 
-            // Mit gewähltem Bibliothekspaket gilt die Konfliktwahl nicht; der Dialog blendet sie dann auch aus.
-            var fromCatalog = row.UseCatalog && row.CatalogMatch is not null;
-            if (!row.Selected || (row.HasConflict && row.Action == PdqConflict.Skip && !fromCatalog))
+            if (skip)
             {
                 // Ein übersprungenes Paket mit gleichnamigem Bestand: Einbettungen zeigen auf den Bestand.
                 if (row.Selected && row.Existing is not null)
@@ -344,7 +348,10 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 var name = row.Name.Trim();
                 await using (var check = await dbFactory.CreateDbContextAsync(ct))
                 {
-                    var names = (await check.Packages.AsNoTracking().Select(p => p.Name).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    // Nur der Name und seine Ersatznamen "Name (n)": über den Index, nicht alle Pakete je Zeile.
+                    var prefix = name + " (";
+                    var names = (await check.Packages.AsNoTracking().Where(p => p.Name == name || p.Name.StartsWith(prefix)).Select(p => p.Name)
+                        .ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     if (names.Contains(name))
                     {
                         var unique = UniqueName(name, names);
@@ -384,8 +391,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     /// </summary>
     private async Task CopyFilesAsync(PdqImportRow row, int packageId, List<string> errors, CancellationToken ct)
     {
-        // Zielpfade über alle Quellen: ein später kopierter Ordner darf eine schon kopierte Datei (Viewer\settings.mst) nicht überschreiben.
-        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Zielpfad → Quelle über alle Quellen: ein später kopierter Ordner darf eine schon kopierte Datei (Viewer\settings.mst)
+        // nicht überschreiben; dieselbe Datei aus zwei Schritten ist dagegen keine Kollision.
+        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in row.Item.Files)
         {
             var source = file.Source.Replace('\\', Path.DirectorySeparatorChar);
@@ -396,34 +404,47 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     : [(Path: source, Relative: file.RelativePath)];
                 foreach (var (path, relative) in files)
                 {
-                    if (!written.Add(relative))
+                    if (written.TryGetValue(relative, out var from))
                     {
-                        errors.Add(L["\"{0}\": {1} has the same name as a file of another step and is not copied.", row.Name, path]);
+                        if (!from.Equals(path, StringComparison.OrdinalIgnoreCase))
+                            errors.Add(L["\"{0}\": {1} has the same name as a file of another step and is not copied.", row.Name, path]);
                         continue;
                     }
-                    await using var stream = File.OpenRead(path);
-                    await packages.Repository.SaveAsync(packageId, relative, stream, ct);
+                    await using (var stream = File.OpenRead(path))
+                        await packages.Repository.SaveAsync(packageId, relative, stream, ct);
+                    written[relative] = path;
                 }
             }
             // ArgumentException: der Paketordner lehnt einen Zielpfad ab; das betrifft nur diese Datei, nicht den ganzen Import.
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 // Eine alte Datei gleichen Namens (beim Ersetzen) fände der neue Schritt sonst und installierte die alte Version.
-                RemoveStale(packageId, file);
+                RemoveStale(packageId, file, written);
                 errors.Add(L["{0}: {1} could not be copied and is missing in the package: {2}", row.Name, file.Source, e.Message]);
             }
         }
+        // Ein Installer in einem mitkopierten Ordner, der auf der Freigabe fehlt: die alte Datei im Paketordner liefe sonst weiter.
+        foreach (var installer in row.Item.Package.Steps.Select(s => s.Definition).Where(d => d.Type == StepType.Install && d.File is not null).Select(d => d.File!))
+            if (!written.ContainsKey(installer) && row.Item.Files.Any(f => f.Directory && installer.StartsWith(f.RelativePath + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                RemoveStale(packageId, new PdqFile("", installer, false), written);
+                errors.Add(L["{0}: the installer {1} is missing in the copied folder.", row.Name, installer]);
+            }
     }
 
-    private void RemoveStale(int packageId, PdqFile file)
+    /// <summary>Entfernt am Ziel nur, was dieser Import nicht geschrieben hat: gelungene Kopien anderer Quellen bleiben.</summary>
+    private void RemoveStale(int packageId, PdqFile file, Dictionary<string, string> written)
     {
         try
         {
-            var target = packages.Repository.Resolve(packageId, file.RelativePath);
-            if (file.Directory && Directory.Exists(target))
-                Directory.Delete(target, recursive: true);
-            else if (!file.Directory && File.Exists(target))
-                File.Delete(target);
+            if (file.Directory)
+            {
+                foreach (var stale in packages.Repository.List(packageId).Select(f => f.RelativePath)
+                             .Where(f => f.StartsWith(file.RelativePath + "\\", StringComparison.OrdinalIgnoreCase) && !written.ContainsKey(f)).ToList())
+                    packages.Repository.Delete(packageId, stale);
+            }
+            else if (!written.ContainsKey(file.RelativePath))
+                packages.Repository.Delete(packageId, file.RelativePath);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {

@@ -323,6 +323,15 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             foreach (var nested in draft.Steps.Select(s => s.NestedPackageId).OfType<int>())
                 if (nested == id || await ContainsAsync(db, nested, id, MaxNestingDepth, ct))
                     throw new InvalidOperationException(L["This package would then contain itself."]);
+            // Laufende Ziele holen die Dateien direkt aus dem Paketordner; ein Ersatz mittendrin mischte alte und neue.
+            // Wartende Ziele bauen den Job neu und halten bei einem ungeprüften Ersatz an (DeploymentService.ContinueAsync).
+            // shortcut: ein Deployment, das erst nach dieser Prüfung startet, sieht das Kopieren noch; bei Bedarf Dateien je Stand versionieren.
+            var running = await db.Deployments.Where(d => d.FinishedUtc == null && d.PackageId != null
+                    && d.Targets.Any(t => t.Status == TargetStatus.Queued || t.Status == TargetStatus.Running))
+                .Select(d => d.PackageId!.Value).Distinct().ToListAsync(ct);
+            foreach (var root in running)
+                if (await ContainsAsync(db, root, id, MaxNestingDepth, ct))
+                    throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
 
             package.ReplacedDefinition ??= JsonSerializer.Serialize(new Snapshot(package.Version, package.Description, package.Folder,
                 [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
@@ -395,7 +404,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
             db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
             package.ReplacedDefinition = null;
-            package.ReplacedUtc = null;
+            // Bleibt bis zur nächsten Freigabe: auch der wiederhergestellte Stand ist für laufende Deployments ein ungeprüfter Wechsel.
+            package.ReplacedUtc = DateTime.UtcNow;
             package.ModifiedUtc = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return true;

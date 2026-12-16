@@ -12,7 +12,7 @@ public static class PdqSoftware
 
     private static readonly Regex Separators = new(@"[^\p{L}\p{N}+#.]+");
     private static readonly Regex VersionNumber = new(@"^v?\d+(\.\d+)+$");
-    private static readonly Regex Remover = new(@"^(uninstall|deinstall|remove|entfernen|delete)\b", RegexOptions.IgnoreCase);
+    private static readonly Regex Remover = new(@"\b(uninstall|deinstall|deinstallieren|remove|entfernen|delete)\b", RegexOptions.IgnoreCase);
 
     /// <summary>Kennzeichnende Wörter in Kleinbuchstaben: ohne Klammerzusätze, Versionsnummern und Füllwörter.</summary>
     public static HashSet<string> Words(string name) =>
@@ -21,7 +21,7 @@ public static class PdqSoftware
             .Select(w => w.Trim('.'))
             .Where(w => w.Length > 0 && !VersionNumber.IsMatch(w) && !Noise.Contains(w))];
 
-    /// <summary>Deinstallations-Pakete sind nie "installiert"; an ihnen lässt sich nichts prüfen.</summary>
+    /// <summary>Deinstallations-Pakete sind nie "installiert"; an ihnen lässt sich nichts prüfen. Das Wort darf auch hinten stehen ("Firefox (Uninstall)").</summary>
     public static bool IsRemover(string packageName) => Remover.IsMatch(packageName.Trim());
 
     /// <summary>Alle kennzeichnenden Wörter des Pakets kommen im Programmnamen vor ("Greenshot 1.3" ↔ "Greenshot 1.2.10.6").</summary>

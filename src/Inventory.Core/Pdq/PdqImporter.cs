@@ -172,7 +172,7 @@ public static class PdqImporter
         // Datei und Registry können sich durch die eigenen Schritte ändern; PDQ prüft sie nur einmal zu Beginn.
         if (packageConditions.Any(pc => (V(pc, "TypeName") == "Registry" && V(pc, "ConditionMode") is not ("None" or null))
                                         || (V(pc, "TypeName") == "File" && V(pc, "FileConditionMode") is not ("None" or null))))
-            item.Warnings.Add(L["Package conditions on files or the registry are checked before every step, not once at the start; a step that changes them skips the following steps."]);
+            context.Warn(L["Package conditions on files or the registry are checked before every step, not once at the start; a step that changes them skips the following steps."]);
 
         var steps = definition.Element("Steps")?.Elements() ?? [];
         // PDQ führt Nachschritte zuletzt aus, auch nach einem Fehler; hier stehen sie nur am Ende.
@@ -183,7 +183,7 @@ public static class PdqImporter
             if (V(s, "IsEnabled") is "false" or "0")
                 continue;
             if (B(s, "IsPostStep"))
-                item.Warnings.Add(context.L["\"{0}\": post step only runs at the end, not after a failure.", title]);
+                context.Warn(context.L["\"{0}\": post step only runs at the end, not after a failure.", title]);
 
             var step = MapStep(s, type, title, context);
             if (step is null)
@@ -200,7 +200,7 @@ public static class PdqImporter
             switch (V(s, "ErrorMode"))
             {
                 case "Continue": step.ContinueOnError = true; break;
-                case "StopDeploymentSuccess": item.Warnings.Add(context.L["\"{0}\": \"stop deployment with success\" does not exist; an error aborts.", title]); break;
+                case "StopDeploymentSuccess": context.Warn(context.L["\"{0}\": \"stop deployment with success\" does not exist; an error aborts.", title]); break;
             }
             step.Conditions = Conditions(fromPackage, s.Element("Conditions")?.Elements("PackageStepCondition") ?? [], title, context);
 
@@ -209,7 +209,7 @@ public static class PdqImporter
                 item.Installs = true;
             // Beim Ausführen tritt das eingebettete Paket an die Stelle des Schritts; dessen eigene Einstellungen greifen nicht.
             if (type == "NestedPackage" && (step.Conditions is { IsEmpty: false } || step.ContinueOnError))
-                item.Warnings.Add(context.L["\"{0}\": conditions and error handling of the nested package step are not applied; its steps run with their own.", title]);
+                context.Warn(context.L["\"{0}\": conditions and error handling of the nested package step are not applied; its steps run with their own.", title]);
             if (type == "NestedPackage")
                 item.Nested.Add(new PdqNestedReference
                 {
@@ -275,10 +275,15 @@ public static class PdqImporter
         /// <summary>Letzte Ebene eines Pfads mit "\" als Trenner, unabhängig vom Betriebssystem des Servers.</summary>
         public static string FileName(string relative) => relative[(relative.LastIndexOf('\\') + 1)..];
 
+        private readonly HashSet<string> _warned = new(Warnings, StringComparer.Ordinal);
+
+        /// <summary>Jede Warnung einmal; ihr Text zählt zum Budget, denn er kann Pfade und Titel aus dem Export enthalten.</summary>
         public void Warn(string warning)
         {
-            if (!Warnings.Contains(warning))
-                Warnings.Add(warning);
+            if (!_warned.Add(warning))
+                return;
+            Budget.Take(warning.Length);
+            Warnings.Add(warning);
         }
     }
 
@@ -335,8 +340,6 @@ public static class PdqImporter
                     c.Warn(c.L["\"{0}\": {1} is outside the repository and stays on the share.", title, file]);
                 share:
                 var custom = command.Length > 0;
-                if (!custom)
-                    command = InstallCommand(file, c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
                 // PDQ startet mit "Include Entire Directory" im Ordner des Installers; pushd erreicht das auch auf der Freigabe.
                 var cut = file.Replace('/', '\\').LastIndexOf('\\');
                 var folderOnShare = B(s, "IncludeDirectory") && cut > 0 ? file[..cut] : null;
@@ -344,8 +347,13 @@ public static class PdqImporter
                     c.Warn(c.L["\"{0}\": runs in the installer's folder on the share; additional files are copied to the job folder, not beside the installer.", title]);
                 var pushd = string.IsNullOrEmpty(folderOnShare) ? "" : $"pushd \"{folderOnShare}\" && ";
                 var files = Files(s, c).ToList();
+                // Ein Skript sucht seine Zusatzdateien neben sich (%~dp0, $PSScriptRoot): dann läuft die Kopie im Schrittordner.
+                var script = !custom && pushd.Length == 0 && files.Count > 0
+                    && System.IO.Path.GetExtension(file).ToLowerInvariant() is ".bat" or ".cmd" or ".ps1";
+                if (!custom)
+                    command = InstallCommand(script ? file[(cut + 1)..] : file, c.Expand(V(s, "Parameters")), V(s, "MsiOperation") == "Uninstall", title, c);
                 // Ein eigener Befehl wie "msiexec /i app.msi" erwartet den Installer im Arbeitsordner, wohin PDQ ihn kopiert.
-                if (custom && file.Length > 0 && pushd.Length == 0)
+                if ((custom || script) && file.Length > 0 && pushd.Length == 0)
                     files.Insert(0, file);
                 // Wie der Install-Schritt des Runners: ohne eigene Angabe zählen auch "Neustart nötig" (3010, 1641) als Erfolg.
                 var codes = Codes(V(s, "SuccessCodes"));

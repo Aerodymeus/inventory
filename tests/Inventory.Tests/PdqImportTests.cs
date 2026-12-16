@@ -332,6 +332,15 @@ public class PdqImportTests
         Assert.Equal(expected, PdqImportService.SameProgram(pdqName, catalogName));
 
     [Theory]
+    [InlineData("Uninstall Firefox", true)]
+    [InlineData("Firefox (Uninstall)", true)]
+    [InlineData("Java 8 - entfernen", true)]
+    [InlineData("Remote Desktop Manager", false)]
+    [InlineData("Firefox Uninstaller Cleanup", false)]
+    public void Removal_packages_are_recognised_by_the_word_anywhere(string name, bool expected) =>
+        Assert.Equal(expected, PdqSoftware.IsRemover(name));
+
+    [Theory]
     [InlineData("Greenshot 1.3.328", "Greenshot 1.2.10.6", true)]
     [InlineData("Notepad++ (64-bit) 8.9.9.1", "Notepad++ (x64)", true)]
     [InlineData("7-Zip 26.6", "7-Zip 26.06 (x64 edition)", true)]
@@ -523,6 +532,16 @@ public class PdqImportTests
         Assert.Empty(item.Files);
         Assert.Contains(@"Copy-Item -LiteralPath '\\other\share\x.mst'", item.Package.Steps[0].Definition.Script);
         Assert.Contains(item.Warnings, w => w.Contains("outside the repository; the step runs from the share"));
+    }
+
+    /// <summary>Ein Skript von der Freigabe fände seine Zusatzdateien nicht neben sich (%~dp0): es läuft als Kopie im Schrittordner.</summary>
+    [Fact]
+    public void A_script_installer_on_the_share_runs_beside_its_additional_files()
+    {
+        var script = One(Install(@"\\other\share\setup.cmd").Replace("<MsiOperation>", @"<Files>\\other\share\x.ini</Files><MsiOperation>")).Package.Steps[0].Definition.Script;
+        Assert.Contains(@"Copy-Item -LiteralPath '\\other\share\setup.cmd'", script);
+        Assert.Contains(@"Copy-Item -LiteralPath '\\other\share\x.ini'", script);
+        Assert.Contains("'call \"setup.cmd\"'", script);
     }
 
     [Fact]
@@ -1040,6 +1059,95 @@ public class PdqImportTests
         {
             Directory.Delete(repoDir, recursive: true);
             Directory.Delete(pdqRepo, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Ersetzen mit handgebauten Dateien: <paramref name="files"/> relativ zum PDQ-Repository, <paramref name="old"/> liegt
+    /// vorher im Paketordner. Liefert die Fehler und die Dateien danach.
+    /// </summary>
+    private static async Task<(List<string> Errors, List<string> Files)> ReplaceWithFilesAsync(Action<string> prepare, string[] old, (string Source, string Relative, bool Directory)[] files, string? installer = null)
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        var pdqRepo = Directory.CreateTempSubdirectory("pdq-repo-").FullName;
+        try
+        {
+            prepare(pdqRepo);
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var existing = await packages.SaveAsync(null, "Viewer", null, null);
+            foreach (var file in old)
+                await packages.Repository.SaveAsync(existing.Id, file, new MemoryStream("alt"u8.ToArray()));
+            var item = new PdqImportItem { Path = @"Packages\Viewer", Folder = "", Package = new Package { Name = "Viewer" } };
+            item.Package.Steps.Add(new PackageStep { Definition = installer is null ? new JobStep { Name = "c", Type = StepType.Command, Script = "echo" } : new JobStep { Name = "i", Type = StepType.Install, File = installer } });
+            item.Files.AddRange(files.Select(f => new PdqFile(Path.Combine(pdqRepo, f.Source), f.Relative, f.Directory)));
+            var result = await new PdqImportService(db, packages, catalog).ImportAsync([new PdqImportRow { Item = item, Name = "Viewer", Existing = existing, Action = PdqConflict.Replace }], new AuditActor("admin"));
+            return (result.Errors, [.. packages.Repository.List(existing.Id).Select(f => f.RelativePath)]);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+            Directory.Delete(pdqRepo, recursive: true);
+        }
+    }
+
+    /// <summary>Dieselbe Quelldatei über einen Ordner und als einzelne Datei ist keine Kollision.</summary>
+    [Fact]
+    public async Task The_same_source_file_from_two_steps_is_no_collision()
+    {
+        var (errors, files) = await ReplaceWithFilesAsync(repo =>
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "Viewer"));
+            File.WriteAllText(Path.Combine(repo, "Viewer", "viewer.msi"), "msi");
+        }, [], [("Viewer", "Viewer", true), (Path.Combine("Viewer", "viewer.msi"), @"Viewer\viewer.msi", false)]);
+        Assert.Empty(errors);
+        Assert.Equal([@"Viewer\viewer.msi"], files);
+    }
+
+    /// <summary>Ein fehlender Ordner entfernt nur seine alten Dateien, nicht die eben kopierten einer anderen Quelle im selben Ziel.</summary>
+    [Fact]
+    public async Task A_failed_folder_copy_keeps_the_files_copied_from_other_sources()
+    {
+        var (errors, files) = await ReplaceWithFilesAsync(repo => File.WriteAllText(Path.Combine(repo, "settings.mst"), "neu"),
+            [@"Viewer\old.msi", @"Viewer\settings.mst"], [("settings.mst", @"Viewer\settings.mst", false), ("Viewer", "Viewer", true)]);
+        Assert.Contains(errors, e => e.Contains("is missing in the package"));
+        Assert.Equal([@"Viewer\settings.mst"], files);
+    }
+
+    /// <summary>Fehlt der Installer im mitkopierten Ordner, bleibt nicht die alte Version im Paket stehen.</summary>
+    [Fact]
+    public async Task A_copied_folder_without_its_installer_removes_the_old_installer()
+    {
+        var (errors, files) = await ReplaceWithFilesAsync(repo =>
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "Tools"));
+            File.WriteAllText(Path.Combine(repo, "Tools", "readme.txt"), "x");
+        }, [@"Tools\setup.exe"], [("Tools", "Tools", true)], installer: @"Tools\setup.exe");
+        Assert.Contains(errors, e => e.Contains(@"the installer Tools\setup.exe is missing"));
+        Assert.Equal([@"Tools\readme.txt"], files);
+    }
+
+    /// <summary>Nicht gewählte Zeilen steigen nicht in ihre eingebetteten Pakete ab; eine lange Kette meldet daher nichts.</summary>
+    [Fact]
+    public async Task Unselected_rows_do_not_walk_their_nested_packages()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            var items = Enumerable.Range(0, 40).Select(i => new PdqImportItem { Path = $"P{i}", Folder = "", Package = new Package { Name = $"P{i}" } }).ToList();
+            for (var i = 0; i < items.Count - 1; i++)
+                items[i].Nested.Add(new PdqNestedReference { Path = items[i + 1].Path, Target = items[i + 1] });
+            var result = await new PdqImportService(db, packages, catalog).ImportAsync([.. items.Select(i => new PdqImportRow { Item = i, Name = i.Package.Name, Selected = false })], new AuditActor("admin"));
+            Assert.Empty(result.Errors);
+            Assert.Equal(40, result.Skipped);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
         }
     }
 

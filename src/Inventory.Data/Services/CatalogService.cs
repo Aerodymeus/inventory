@@ -304,7 +304,16 @@ public sealed class CatalogService(IDbContextFactory<InventoryDbContext> dbFacto
             // gibt die neue Version damit frei; unbeaufsichtigt entscheidet die Einstellung. Hat inzwischen jemand anderes
             // Dateien geändert, bleibt das Paket ungeprüft, statt diese Änderung mit freizugeben.
             if (package.IsApproved && (!automatic || await AutoApproveAsync(ct)))
-                await packages.ApproveIfUnchangedAsync(packageId, automatic ? package.ApprovedBy ?? user.User : user.User, updatedUtc, ct);
+            {
+                try
+                {
+                    await packages.ApproveIfUnchangedAsync(packageId, automatic ? package.ApprovedBy ?? user.User : user.User, updatedUtc, ct);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Ein anderer Schreiber wartet schon auf das Paket: seine Dateien kämen ungesehen mit, also keine Freigabe.
+                }
+            }
             await audit.LogAsync(user, L["Package updated from library"], $"{package.Name}: {previous} → {entry.Version}", ct);
             return true;
         }

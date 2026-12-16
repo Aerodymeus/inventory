@@ -170,6 +170,8 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         // Vor und nach dem Zusammenstellen prüfen: wer ein Paket ändert, zieht zuerst die Freigabe zurück und ändert dann den Inhalt.
         if (options.RequireApproved)
             await DemandApprovedAsync(packageId, [packageId], ct);
+        // Startzeit vor dem Zusammenstellen: ein Ersatz danach gilt für Fortsetzungen als nach dem Start (ContinueAsync).
+        var startedUtc = DateTime.UtcNow;
         var built = await BuildAsync(packageId, scanAfter, ct);
         if (options.RequireApproved)
             await DemandApprovedAsync(packageId, built.PackageIds, ct);
@@ -196,6 +198,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 throw new InvalidOperationException(L["No target computers selected."]);
             deployment = new Deployment
             {
+                CreatedUtc = startedUtc,
                 PackageId = packageId, PackageName = package.Name, PackageVersion = package.Version, ScanAfter = scanAfter,
                 RetryUntilUtc = respectWindow ? DateTime.UtcNow + WindowWait : retryOffline ? DateTime.UtcNow + RetryWindow : null,
                 RetryOffline = retryOffline, RespectMaintenanceWindow = respectWindow, WakeTargets = options.Wake,
