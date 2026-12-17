@@ -321,6 +321,24 @@ public sealed class PhasedRolloutTests : IDisposable
         Assert.Contains("Laufzeit", (await _deployments.GetAsync(first.Id))!.StopReason);
     }
 
+    /// <summary>Mit Freigabe gestartet: ein beim Ersetzen neu eingebettetes, ungeprüftes Paket läuft auch nach erneuter Freigabe nicht mit.</summary>
+    [Fact]
+    public async Task A_strict_deployment_does_not_continue_with_a_newly_embedded_unapproved_package()
+    {
+        var (package, computers, pilot) = await SetupAsync();
+        await _packages.ApproveAsync(package, "admin");
+        var first = await WaitAsync((await _deployments.StartAsync(package, computers.Select(c => c.Id),
+            new DeploymentOptions(false) { PilotCollectionId = pilot, PilotHoldHours = 24, RequireApproved = true })).Id);
+        var child = await _packages.SaveAsync(null, "Neu eingebettet", null, null);
+        await _packages.SaveStepAsync(child.Id, null, new JobStep { Name = "neu", Type = StepType.Command, Script = "echo neu" }, null);
+        await _packages.ReplaceAsync(package, new Package { Name = "x", Steps = [new PackageStep { Definition = new JobStep { Name = "neu", Type = StepType.Command }, NestedPackageId = child.Id }] });
+        await _packages.ApproveAsync(package, "admin");
+        await AgeAsync(first.Id, 25);
+
+        Assert.Equal(0, await _deployments.ReleasePilotsAsync());
+        Assert.Contains("Neu eingebettet", (await _deployments.GetAsync(first.Id))!.StopReason);
+    }
+
     [Fact]
     public async Task A_replaced_prerequisite_blocks_the_continuation_too()
     {

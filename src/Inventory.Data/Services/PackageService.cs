@@ -52,12 +52,16 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// <paramref name="revokeFirst"/> = false) und danach auf, Letzteres nur bei <see cref="FileChange.Revoke"/>. Eine Freigabe,
     /// die schon läuft, endet vor dem Eintragen; eine spätere scheitert, bis der letzte Schreiber fertig ist.
     /// </summary>
+    /// <exception cref="PackageBusyException">Ein laufender Job hält das Paket fest (<see cref="PinAsync"/>).</exception>
     public async Task<FileChange> BeginFileChangeAsync(int id, CancellationToken ct = default, bool revokeFirst = true)
     {
         SemaphoreSlim? writer;
         await ApprovalLock.WaitAsync(ct);
         try
         {
+            // Laufende Jobs lesen die Dateien erst beim Übertragen aus dem Paketordner: neue Dateien liefen mit dem alten Manifest.
+            if (InUse.ContainsKey(id))
+                throw new PackageBusyException(L["The package is being deployed right now; change it when the running deployments are done."]);
             FilesChanging[id] = FilesChanging.GetValueOrDefault(id) + 1;
             if (!Writers.TryGetValue(id, out writer))
                 Writers[id] = writer = new SemaphoreSlim(1, 1);

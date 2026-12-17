@@ -735,7 +735,10 @@ public sealed class PackageTests : IDisposable
             await _packages.SetDependenciesAsync(outer.Id, []);
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ReplaceAsync(inner.Id, draft));
             Assert.Contains("being deployed right now", refused.Message);
+            // Auch Dateien nicht: der laufende Job läse sie erst beim Übertragen, mit dem alten Manifest.
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.BeginFileChangeAsync(inner.Id));
         }
+        await using (await _packages.BeginFileChangeAsync(inner.Id)) { }
         await _packages.ReplaceAsync(inner.Id, draft);
     }
 

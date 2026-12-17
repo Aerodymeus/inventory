@@ -227,9 +227,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         foreach (var row in rows)
         {
             // Nur gleiche Namen nach dem Bereinigen: "WinRAR Lizenz" ist kein WinRAR-Installer, "Java 10" kein "Java 8".
+            // Nur vorgeschlagen, nie vorgewählt: das Bibliothekspaket ersetzt alle PDQ-Schritte, und ohne Versionsnummer sind
+            // "Java 8.0" und "Java 10.0" derselbe Name. Ob das passt, entscheidet der Benutzer.
             row.CatalogMatch = Key(string.Concat(Words(row.Item.Package.Name))) is { Length: >= 3 } key ? byKey.GetValueOrDefault(key) : null;
-            // Nur vorgewählt, wenn das PDQ-Paket etwas installiert: ein Deinstallationspaket "Viewer" würde sonst zum Installer.
-            row.UseCatalog = row.CatalogMatch is not null && row.Item.Installs && !PdqSoftware.IsRemover(row.Item.Package.Name);
         }
     }
 
@@ -419,36 +419,56 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 // Eine alte Datei gleichen Namens (beim Ersetzen) fände der neue Schritt sonst und installierte die alte Version.
-                RemoveStale(packageId, file, written);
+                // Ordner räumt die Schleife unten auf, wenn alle Quellen geschrieben sind.
+                if (!file.Directory)
+                    RemoveStale(row, packageId, file, written, errors);
                 errors.Add(L["{0}: {1} could not be copied and is missing in the package: {2}", row.Name, file.Source, e.Message]);
             }
         }
+        // Beim Ersetzen liegen im Paketordner noch Dateien, die es in der Quelle nicht mehr gibt: ein Ordner-Schritt verteilte sie
+        // mit. Erst nach allen Quellen, damit eine Datei, die eine andere Quelle in denselben Ordner schreibt, bleibt.
+        foreach (var directory in row.Item.Files.Where(f => f.Directory))
+            RemoveStale(row, packageId, directory, written, errors);
         // Ein Installer in einem mitkopierten Ordner, der auf der Freigabe fehlt: die alte Datei im Paketordner liefe sonst weiter.
         foreach (var installer in row.Item.Package.Steps.Select(s => s.Definition).Where(d => d.Type == StepType.Install && d.File is not null).Select(d => d.File!))
             if (!written.ContainsKey(installer) && row.Item.Files.Any(f => f.Directory && installer.StartsWith(f.RelativePath + "\\", StringComparison.OrdinalIgnoreCase)))
             {
-                RemoveStale(packageId, new PdqFile("", installer, false), written);
+                RemoveStale(row, packageId, new PdqFile("", installer, false), written, errors);
                 errors.Add(L["{0}: the installer {1} is missing in the copied folder.", row.Name, installer]);
             }
     }
 
-    /// <summary>Entfernt am Ziel nur, was dieser Import nicht geschrieben hat: gelungene Kopien anderer Quellen bleiben.</summary>
-    private void RemoveStale(int packageId, PdqFile file, Dictionary<string, string> written)
+    /// <summary>
+    /// Entfernt am Ziel nur, was dieser Import nicht geschrieben hat: gelungene Kopien anderer Quellen bleiben. Was sich nicht
+    /// löschen lässt, steht als Fehler in der Liste: das Paket bleibt ohne Freigabe, und vor dem Freigeben ist die Datei zu entfernen.
+    /// </summary>
+    private void RemoveStale(PdqImportRow row, int packageId, PdqFile file, Dictionary<string, string> written, List<string> errors)
     {
+        List<string> stale;
         try
         {
-            if (file.Directory)
-            {
-                foreach (var stale in packages.Repository.List(packageId).Select(f => f.RelativePath)
-                             .Where(f => f.StartsWith(file.RelativePath + "\\", StringComparison.OrdinalIgnoreCase) && !written.ContainsKey(f)).ToList())
-                    packages.Repository.Delete(packageId, stale);
-            }
-            else if (!written.ContainsKey(file.RelativePath))
-                packages.Repository.Delete(packageId, file.RelativePath);
+            var prefix = file.RelativePath.Length == 0 ? "" : file.RelativePath + "\\";
+            stale = file.Directory
+                ? [.. packages.Repository.List(packageId).Select(f => f.RelativePath).Where(f => f.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !written.ContainsKey(f))]
+                : written.ContainsKey(file.RelativePath) ? [] : [file.RelativePath];
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Zielpfad ungültig oder gesperrt: der Fehler zur Kopie steht schon in der Liste.
+            errors.Add(L["{0}: old files in {1} could not be checked; check the package folder before approving: {2}", row.Name, file.RelativePath, e.Message]);
+            return;
         }
+        foreach (var path in stale)
+            try
+            {
+                packages.Repository.Delete(packageId, path);
+            }
+            // ArgumentException: ungültiger Zielpfad, dann gibt es dort auch keine alte Datei.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                errors.Add(L["{0}: the old file {1} could not be removed; delete it before approving the package: {2}", row.Name, path, e.Message]);
+            }
+            catch (ArgumentException)
+            {
+            }
     }
 }

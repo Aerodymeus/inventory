@@ -6,11 +6,18 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Inventory.Data.Migrations
 {
     /// <inheritdoc />
-    public partial class PackageReplacedDefinition : Migration
+    public partial class PackageImport : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<string>(
+                name: "Folder",
+                table: "Packages",
+                type: "TEXT",
+                maxLength: 400,
+                nullable: true);
+
             migrationBuilder.AddColumn<string>(
                 name: "ReplacedDefinition",
                 table: "Packages",
@@ -22,11 +29,22 @@ namespace Inventory.Data.Migrations
                 table: "Packages",
                 type: "TEXT",
                 nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "RequireApproved",
+                table: "Deployments",
+                type: "INTEGER",
+                nullable: false,
+                defaultValue: false);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropColumn(
+                name: "Folder",
+                table: "Packages");
+
             migrationBuilder.DropColumn(
                 name: "ReplacedDefinition",
                 table: "Packages");
@@ -34,6 +52,10 @@ namespace Inventory.Data.Migrations
             migrationBuilder.DropColumn(
                 name: "ReplacedUtc",
                 table: "Packages");
+
+            migrationBuilder.DropColumn(
+                name: "RequireApproved",
+                table: "Deployments");
         }
     }
 }

@@ -351,6 +351,10 @@ public sealed class CatalogService(IDbContextFactory<InventoryDbContext> dbFacto
             {
                 await audit.LogAsync(AuditActor.System(L["(automatic)"]), L["Package update failed"], $"{item.Package!.Name}: {ex.Message}", ct);
             }
+            catch (PackageBusyException)
+            {
+                // Wird gerade verteilt oder geändert: der nächste Takt holt das Update nach.
+            }
         }
         return updated;
     }

@@ -11882,8 +11882,8 @@
   <data name="Restore previous version" xml:space="preserve">
     <value>Vorigen Stand wiederherstellen</value>
   </data>
-  <data name="Restore &quot;{0}&quot; to the version before the import? The imported steps are discarded." xml:space="preserve">
-    <value>„{0}“ auf den Stand vor dem Import zurücksetzen? Die importierten Schritte werden verworfen.</value>
+  <data name="Restore &quot;{0}&quot; to the version before the import? The imported steps are discarded. Files copied by the import stay in the package: check them before approving." xml:space="preserve">
+    <value>„{0}“ auf den Stand vor dem Import zurücksetzen? Die importierten Schritte werden verworfen. Vom Import kopierte Dateien bleiben im Paket: prüfen Sie sie vor der Freigabe.</value>
   </data>
   <data name="Restore" xml:space="preserve">
     <value>Wiederherstellen</value>
@@ -11924,8 +11924,8 @@
   <data name="UNC path of the PDQ repository; installers are started from there. The computer accounts need read access." xml:space="preserve">
     <value>UNC-Pfad des PDQ-Repositorys; die Installer starten von dort. Die Computerkonten brauchen Leserechte.</value>
   </data>
-  <data name="Use &quot;{0}&quot; from the package library" xml:space="preserve">
-    <value>„{0}“ aus der Paketbibliothek verwenden</value>
+  <data name="Use &quot;{0}&quot; {1} from the package library instead of all PDQ steps" xml:space="preserve">
+    <value>„{0}“ {1} aus der Paketbibliothek statt aller PDQ-Schritte verwenden</value>
   </data>
   <data name="{0} created, {1} replaced, {2} from the package library, {3} skipped. The packages taken over from PDQ are not approved yet." xml:space="preserve">
     <value>{0} angelegt, {1} ersetzt, {2} aus der Paketbibliothek, {3} übersprungen. Die aus PDQ übernommenen Pakete sind noch nicht freigegeben.</value>
@@ -12178,5 +12178,14 @@
   </data>
   <data name="The previous version has changed meanwhile; check it again before restoring." xml:space="preserve">
     <value>Die vorige Version hat sich inzwischen geändert; vor dem Wiederherstellen erneut prüfen.</value>
+  </data>
+  <data name="The package is being deployed right now; change it when the running deployments are done." xml:space="preserve">
+    <value>Das Paket wird gerade verteilt; ändern Sie es, wenn die laufenden Deployments fertig sind.</value>
+  </data>
+  <data name="{0}: old files in {1} could not be checked; check the package folder before approving: {2}" xml:space="preserve">
+    <value>{0}: Alte Dateien in {1} ließen sich nicht prüfen; prüfen Sie den Paketordner vor der Freigabe: {2}</value>
+  </data>
+  <data name="{0}: the old file {1} could not be removed; delete it before approving the package: {2}" xml:space="preserve">
+    <value>{0}: Die alte Datei {1} ließ sich nicht entfernen; löschen Sie sie, bevor Sie das Paket freigeben: {2}</value>
   </data>
 </root>

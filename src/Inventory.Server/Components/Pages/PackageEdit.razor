@@ -499,7 +499,7 @@
         var snapshot = _package!.ReplacedDefinition;
         if (PackageService.ReplacedSteps(_package).Any(StoredCredentials.Uses) && !await Access.DemandAdminAsync())
             return;
-        if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded.", _package!.Name],
+        if (await Dialogs.ShowMessageBoxAsync(L["Restore previous version"], L["Restore \"{0}\" to the version before the import? The imported steps are discarded. Files copied by the import stay in the package: check them before approving.", _package!.Name],
                 yesText: L["Restore"], cancelText: L["Cancel"]) != true)
             return;
         try
@@ -636,7 +636,7 @@
                 await Audit.LogAsync(L["Package file uploaded"], $"{_package!.Name}: {file.Name} ({Display.FileSize(file.Size)})");
             }
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or ArgumentException or PackageBusyException)
         {
             Snackbar.Add(L["Upload failed: {0}", ex.Message], Severity.Error);
         }
@@ -651,8 +651,16 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await using (await PackageService.BeginFileChangeAsync(Id))
-            PackageService.Repository.Delete(Id, file.RelativePath);
+        try
+        {
+            await using (await PackageService.BeginFileChangeAsync(Id))
+                PackageService.Repository.Delete(Id, file.RelativePath);
+        }
+        catch (PackageBusyException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            return;
+        }
         _ = Audit.LogAsync(L["Package file deleted"], $"{_package!.Name}: {file.RelativePath}");
         await ReloadAsync();
     }

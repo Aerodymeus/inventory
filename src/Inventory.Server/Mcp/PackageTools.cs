@@ -108,7 +108,7 @@ public sealed class PackageTools(McpCaller caller, PackageService packages, Depl
         {
             throw new McpException("contentBase64 is not valid Base64.");
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or PackageBusyException)
         {
             throw new McpException(ex.Message);
         }

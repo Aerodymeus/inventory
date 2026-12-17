@@ -171,6 +171,8 @@ public class Deployment
     public bool RespectMaintenanceWindow { get; set; }
     /// <summary>Nicht erreichbare Rechner per Wake-on-LAN wecken, bevor sie als wartend gelten.</summary>
     public bool WakeTargets { get; set; }
+    /// <summary>Gestartet nur mit freigegebenen Paketen: auch Fortsetzungen laufen nur mit freigegebenen.</summary>
+    public bool RequireApproved { get; set; }
     /// <summary>
     /// Gestufter Rollout: die Sammlung, deren Mitglieder unter den Zielen zuerst laufen (Pilotgruppe); null = alle zugleich.
     /// Die übrigen Ziele warten als <see cref="TargetStatus.WaitingPilot"/>.

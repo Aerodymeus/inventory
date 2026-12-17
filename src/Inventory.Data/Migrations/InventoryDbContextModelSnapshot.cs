@@ -1653,6 +1653,9 @@ namespace Inventory.Data.Migrations
                     b.Property<DateTime?>("PilotReleasedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("RequireApproved")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("RespectMaintenanceWindow")
                         .HasColumnType("INTEGER");
 

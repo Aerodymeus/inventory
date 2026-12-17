@@ -53,9 +53,13 @@ public static class PackageEndpoints
             {
                 return Results.BadRequest(ex.Message);
             }
+            catch (PackageBusyException ex)
+            {
+                return Results.Conflict(ex.Message);
+            }
             return Results.NoContent();
         }).RequirePermissionInHandler(Permissions.PackagesEdit).WithTags("Packages").WithSummary("Upload file").WithDescription("Stores the file under the given path in the package; the body is the raw file content (e.g. curl -T setup.msi). Existing files are replaced and the approval is withdrawn. Needs the permission to change packages via the API; for packages created by an AI assistant the permission to build packages via MCP is enough (by default administrators, and operators only for AI packages).")
-            .Accepts<byte[]>("application/octet-stream").Produces(204).Produces(404).Produces(400);
+            .Accepts<byte[]>("application/octet-stream").Produces(204).Produces(404).Produces(400).Produces(409);
 
         app.MapPost("/api/deployments", async (DeployRequest request, DeploymentService deployments, PackageService packages, AuditService audit, HttpContext http, IStringLocalizer<SharedResource> L,
             IAuthorizationService authorization, CancellationToken ct) =>

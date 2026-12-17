@@ -415,7 +415,10 @@ public class PdqImportTests
             var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Export)), "Packages.xml", Repository);
 
             // Viewer ist im Bundle eingebettet; die beiden "Neustart" sind es nicht (der Verweis ist mehrdeutig).
-            Assert.Equal("Viewer", preview.Rows.Single(r => r.Item.Package.Name == "Viewer").CatalogMatch?.Name);
+            var viewer = preview.Rows.Single(r => r.Item.Package.Name == "Viewer");
+            Assert.Equal("Viewer", viewer.CatalogMatch?.Name);
+            // Nur vorgeschlagen: das Bibliothekspaket ersetzte alle PDQ-Schritte, und der Name ohne Version kann täuschen.
+            Assert.False(viewer.UseCatalog);
             Assert.All(preview.Rows.Where(r => r.Item.Package.Name == "Neustart"), r => Assert.Null(r.CatalogMatch));
         }
         finally
@@ -1132,6 +1135,19 @@ public class PdqImportTests
             [@"Viewer\old.msi", @"Viewer\settings.mst"], [("settings.mst", @"Viewer\settings.mst", false), ("Viewer", "Viewer", true)]);
         Assert.Contains(errors, e => e.Contains("is missing in the package"));
         Assert.Equal([@"Viewer\settings.mst"], files);
+    }
+
+    /// <summary>Beim Ersetzen verschwinden Dateien, die es im kopierten Ordner nicht mehr gibt; andere Ordner des Pakets bleiben.</summary>
+    [Fact]
+    public async Task A_replaced_folder_loses_files_the_source_no_longer_has()
+    {
+        var (errors, files) = await ReplaceWithFilesAsync(repo =>
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "Tools"));
+            File.WriteAllText(Path.Combine(repo, "Tools", "setup.exe"), "neu");
+        }, [@"Tools\setup.exe", @"Tools\obsolete.dll", @"Other\keep.txt"], [("Tools", "Tools", true)]);
+        Assert.Empty(errors);
+        Assert.Equal([@"Other\keep.txt", @"Tools\setup.exe"], files.Order());
     }
 
     /// <summary>Fehlt der Installer im mitkopierten Ordner, bleibt nicht die alte Version im Paket stehen.</summary>

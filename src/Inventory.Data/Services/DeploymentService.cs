@@ -202,7 +202,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
                 CreatedUtc = startedUtc,
                 PackageId = packageId, PackageName = package.Name, PackageVersion = package.Version, ScanAfter = scanAfter,
                 RetryUntilUtc = respectWindow ? DateTime.UtcNow + WindowWait : retryOffline ? DateTime.UtcNow + RetryWindow : null,
-                RetryOffline = retryOffline, RespectMaintenanceWindow = respectWindow, WakeTargets = options.Wake,
+                RetryOffline = retryOffline, RespectMaintenanceWindow = respectWindow, WakeTargets = options.Wake, RequireApproved = options.RequireApproved,
                 MaxFailures = options.MaxFailures is > 0 ? options.MaxFailures : null,
                 MaxFailurePercent = options.MaxFailurePercent is > 0 ? Math.Min(options.MaxFailurePercent.Value, 100) : null,
                 MaxParallel = options.MaxParallel is > 0 ? options.MaxParallel : null,
@@ -252,7 +252,8 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
     /// Baut den Job für eine Fortsetzung (Wiederholen, Pilot-Freigabe, nach Neustart oder Aufschub) neu aus dem aktuellen
     /// Paket. Wurde das Paket oder ein eingebettetes seit dem Start durch einen Import ersetzt und nicht wieder freigegeben,
     /// läuft dieser ungeprüfte Stand nicht. Maßgeblich ist <see cref="Package.ReplacedUtc"/>, nicht die allgemeine Änderungszeit:
-    /// Beschreibung oder Hinweis zu ändern hält ein bewusst ungeprüft gestartetes Deployment nicht an.
+    /// Beschreibung oder Hinweis zu ändern hält ein bewusst ungeprüft gestartetes Deployment nicht an. Ein mit Freigabe
+    /// gestartetes verlangt sie für jedes Paket des neu gebauten Jobs, auch für ein seither neu eingebettetes.
     /// </summary>
     /// <exception cref="PackageBusyException">Ein Paket wird gerade geändert oder wurde seit dem Bauen ersetzt: im nächsten Takt erneut.</exception>
     private async Task<(BuiltJob Built, PackageService.PackagePin Pin)> ContinueAsync(Deployment deployment, CancellationToken ct)
@@ -262,7 +263,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var changed = await db.Packages.AsNoTracking()
-            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && p.ReplacedUtc > deployment.CreatedUtc)
+            .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && (deployment.RequireApproved || p.ReplacedUtc > deployment.CreatedUtc))
             .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
         if (changed is not null)
             throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);

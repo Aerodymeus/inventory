@@ -290,10 +290,6 @@
                 await using var stream = _file!.OpenReadStream(IsDatabase ? MaxFileBytes : MaxXmlBytes);
                 _preview = await Import.ReadAsync(stream, _file.Name, _repository, _copyFiles && _mayUseCredentials);
             }
-            // Ohne Administratorrechte bleibt der Vorschlag sichtbar, übernommen wird aber das PDQ-Paket (nicht freigegeben).
-            if (!_mayUseCredentials)
-                foreach (var row in _preview.Rows)
-                    row.UseCatalog = false;
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or Inventory.Core.Abstractions.RemoteException
                                       or System.Xml.XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -457,7 +453,7 @@
                         }
                         @if (row.CatalogMatch is { } match)
                         {
-                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Disabled="!_mayUseCredentials" Label="@L["Use \"{0}\" from the package library", match.Name]" />
+                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Disabled="!_mayUseCredentials" Label="@L["Use \"{0}\" {1} from the package library instead of all PDQ steps", match.Name, match.Version]" />
                         }
                         else if (row.Item.Library)
                         {

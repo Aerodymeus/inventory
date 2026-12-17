@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Inventory.Data.Migrations
 {
     [DbContext(typeof(InventoryDbContext))]
-    [Migration("20261203140608_PackageFolder")]
-    partial class PackageFolder
+    [Migration("20261217070552_PackageImport")]
+    partial class PackageImport
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -50,11 +50,85 @@ namespace Inventory.Data.Migrations
                     b.ToTable("CollectionMembers");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.AlertProblem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ComputerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("DataUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Detail")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("LastSeenUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Level")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("NotifiedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("OpenedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Path")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RemindedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ResolvedNotifiedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ResolvedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("UsedPercent")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerId");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("RuleId", "ResolvedUtc");
+
+                    b.ToTable("AlertProblems");
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.AlertRule", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Check")
+                        .HasColumnType("TEXT");
 
                     b.Property<int?>("CollectionId")
                         .HasColumnType("INTEGER");
@@ -65,6 +139,9 @@ namespace Inventory.Data.Migrations
                     b.Property<DateTime>("CreatedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("DigestMinutes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
 
@@ -72,6 +149,9 @@ namespace Inventory.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("LastCheckedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastDigestUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("LastFiredUtc")
@@ -85,6 +165,15 @@ namespace Inventory.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
+
+                    b.Property<int>("ReminderHours")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ReportExisting")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("SendResolved")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("State")
                         .HasColumnType("TEXT");
@@ -201,6 +290,9 @@ namespace Inventory.Data.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<int?>("ParentId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Rules")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -209,6 +301,8 @@ namespace Inventory.Data.Migrations
 
                     b.HasIndex("Name")
                         .IsUnique();
+
+                    b.HasIndex("ParentId");
 
                     b.ToTable("Collections");
                 });
@@ -402,6 +496,9 @@ namespace Inventory.Data.Migrations
                     b.Property<string>("IpAddress")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("IpSeenUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("IsOnline")
                         .HasColumnType("INTEGER");
 
@@ -411,7 +508,19 @@ namespace Inventory.Data.Migrations
                     b.Property<DateTime?>("LastProbeUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LastScanAttemptUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("LastScanError")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("LastScanFailure")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastScanFailureAddress")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastScanFailureName")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("LastScanUtc")
@@ -779,6 +888,36 @@ namespace Inventory.Data.Migrations
                     b.HasIndex("ComputerId");
 
                     b.ToTable("Hotfixes");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.ComputerIpSighting", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ComputerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("FirstSeenUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("LastSeenUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerId", "Address");
+
+                    b.ToTable("ComputerIpSightings");
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.ComputerLocalAdmin", b =>
@@ -1317,8 +1456,14 @@ namespace Inventory.Data.Migrations
                     b.Property<int>("ComputerId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("DelayedStart")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("DisplayName")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("ExitCode")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1329,6 +1474,9 @@ namespace Inventory.Data.Migrations
 
                     b.Property<string>("State")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool?>("TriggerStart")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
@@ -1508,6 +1656,9 @@ namespace Inventory.Data.Migrations
                     b.Property<DateTime?>("PilotReleasedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("RequireApproved")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("RespectMaintenanceWindow")
                         .HasColumnType("INTEGER");
 
@@ -1667,6 +1818,163 @@ namespace Inventory.Data.Migrations
                     b.ToTable("DeploymentTargets");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.DeviceNeighbor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Capabilities")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChassisId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LocalPort")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ManagementAddress")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("NeighborDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PortDescription")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PortId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SystemDescription")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SystemName")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NeighborDeviceId");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("DeviceNeighbors");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePart", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Member")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Model")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SerialNumber")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("DeviceParts");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePort", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Aggregate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Alias")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("IfIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MauType")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Medium")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SpeedMbps")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("Up")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("DevicePorts");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePortMac", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MacAddress")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Port")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PortMacCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Uplink")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Vlan")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MacAddress");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("DevicePortMacs");
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.DeviceSupply", b =>
                 {
                     b.Property<int>("Id")
@@ -1705,8 +2013,20 @@ namespace Inventory.Data.Migrations
                     b.Property<int>("ComputerId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("GuestAddresses")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("GuestAddressesUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("GuestComputerId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("GuestHostName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GuestOs")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -2185,6 +2505,9 @@ namespace Inventory.Data.Migrations
                     b.Property<string>("Firmware")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("FirmwareSource")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("FirstSeenUtc")
                         .HasColumnType("TEXT");
 
@@ -2210,6 +2533,9 @@ namespace Inventory.Data.Migrations
                     b.Property<DateTime>("LastSeenUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("LldpChassisId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("MacAddress")
                         .HasColumnType("TEXT");
 
@@ -2221,6 +2547,9 @@ namespace Inventory.Data.Migrations
 
                     b.Property<string>("Model")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("ModelSource")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .HasColumnType("TEXT");
@@ -2240,20 +2569,62 @@ namespace Inventory.Data.Migrations
                     b.Property<long?>("PageCount")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("PartNumber")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PartNumberSource")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("PingReply")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ReverseName")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ScannedFirmware")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ScannedFirmwareSource")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ScannedModel")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ScannedModelSource")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ScannedPartNumber")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ScannedPartNumberSource")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ScannedSerialNumber")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ScannedSerialNumberSource")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SerialNumber")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("SerialNumberSource")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("SnmpResponded")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("SnmpUser")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("SnmpVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SshBanner")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("StackKind")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("SysContact")
                         .HasColumnType("TEXT");
@@ -2324,6 +2695,9 @@ namespace Inventory.Data.Migrations
                     b.Property<string>("ProtectedCommunities")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("SnmpTimeoutMs")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
@@ -2380,6 +2754,9 @@ namespace Inventory.Data.Migrations
 
                     b.Property<DateTime?>("LastSentUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("MailFormat")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -2472,6 +2849,12 @@ namespace Inventory.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
+
+                    b.Property<string>("ReplacedDefinition")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReplacedUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("VerifyAfterInstall")
                         .HasColumnType("INTEGER");
@@ -2586,6 +2969,50 @@ namespace Inventory.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Reports");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.ScanAttempt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(45)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AnsweringName")
+                        .HasMaxLength(253)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ComputerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Failure")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("FinishedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StartedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Success")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerId", "FinishedUtc");
+
+                    b.ToTable("ScanAttempts");
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.Schedule", b =>
@@ -2759,6 +3186,107 @@ namespace Inventory.Data.Migrations
                     b.ToTable("SoftwareLicenses");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.StackMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Firmware")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MacAddress")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Model")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SerialNumber")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("StackMembers");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.StackMemberLocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ChangedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Member")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RackUnit")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NetworkDeviceId", "Member")
+                        .IsUnique();
+
+                    b.ToTable("StackMemberLocations");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.StackPort", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Interfaces")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Member")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("NeighborMember")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("NeighborPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("NetworkDeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("Up")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NetworkDeviceId");
+
+                    b.ToTable("StackPorts");
+                });
+
             modelBuilder.Entity("AlertRuleChannels", b =>
                 {
                     b.HasOne("Inventory.Core.Model.AlertRule", null)
@@ -2789,6 +3317,29 @@ namespace Inventory.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.AlertProblem", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.Computer", "Computer")
+                        .WithMany()
+                        .HasForeignKey("ComputerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Inventory.Core.Model.AlertRule", "Rule")
+                        .WithMany()
+                        .HasForeignKey("RuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Computer");
+
+                    b.Navigation("Rule");
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.AlertRule", b =>
                 {
                     b.HasOne("Inventory.Core.Model.Collection", "Collection")
@@ -2797,6 +3348,14 @@ namespace Inventory.Data.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Collection");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.Collection", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.Collection", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.Computer", b =>
@@ -2859,6 +3418,15 @@ namespace Inventory.Data.Migrations
                 {
                     b.HasOne("Inventory.Core.Model.Computer", null)
                         .WithMany("Hotfixes")
+                        .HasForeignKey("ComputerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.ComputerIpSighting", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.Computer", null)
+                        .WithMany()
                         .HasForeignKey("ComputerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -3064,6 +3632,49 @@ namespace Inventory.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.DeviceNeighbor", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", "NeighborDevice")
+                        .WithMany()
+                        .HasForeignKey("NeighborDeviceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("NeighborDevice");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePart", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePort", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.DevicePortMac", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.DeviceSupply", b =>
                 {
                     b.HasOne("Inventory.Core.Model.NetworkDevice", null)
@@ -3228,6 +3839,15 @@ namespace Inventory.Data.Migrations
                     b.Navigation("Collection");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.ScanAttempt", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.Computer", null)
+                        .WithMany()
+                        .HasForeignKey("ComputerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.Schedule", b =>
                 {
                     b.HasOne("Inventory.Core.Model.Collection", "Collection")
@@ -3257,6 +3877,33 @@ namespace Inventory.Data.Migrations
                     b.Navigation("Package");
 
                     b.Navigation("Report");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.StackMember", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.StackMemberLocation", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.StackPort", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.NetworkDevice", null)
+                        .WithMany()
+                        .HasForeignKey("NetworkDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.Computer", b =>
