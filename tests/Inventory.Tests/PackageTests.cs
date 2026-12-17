@@ -758,6 +758,19 @@ public sealed class PackageTests : IDisposable
         await using (await _packages.PinAsync([package.Id], builtUtc)) { }
     }
 
+    /// <summary>Eine Dateiänderung, die zwischen Bauen und Festhalten schon fertig wurde, lässt den gebauten Job nicht starten.</summary>
+    [Fact]
+    public async Task A_job_built_before_a_finished_file_change_is_not_pinned()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        var builtUtc = DateTime.UtcNow;
+        await using (await _packages.BeginFileChangeAsync(package.Id))
+            await _packages.Repository.SaveAsync(package.Id, "setup.exe", new MemoryStream("neu"u8.ToArray()));
+        await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc));
+        await using (await _packages.PinAsync([package.Id], DateTime.UtcNow)) { }
+    }
+
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>
     [Fact]
     public async Task A_job_built_before_a_replacement_is_not_pinned()

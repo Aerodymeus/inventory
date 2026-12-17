@@ -94,6 +94,12 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         return new FileChange(this, id, writer) { Revoke = revokeFirst };
     }
 
+    /// <summary>
+    /// Ende der letzten Dateiänderung je Paket; unter <see cref="ApprovalLock"/>. Im Speicher wie <see cref="InUse"/>: ein Job,
+    /// der vor einem Neustart gebaut wurde, wird danach ohnehin neu gebaut.
+    /// </summary>
+    private readonly Dictionary<int, DateTime> FilesChangedUtc = [];
+
     /// <summary>Pakete in laufenden Jobs (aus dem gebauten Job, nicht dem aktuellen Geflecht), mit Anzahl; unter <see cref="ApprovalLock"/>.</summary>
     private readonly Dictionary<int, int> InUse = [];
 
@@ -110,7 +116,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         await ApprovalLock.WaitAsync(ct);
         try
         {
-            if (packageIds.Any(FilesChanging.ContainsKey))
+            // Auch eine Änderung, die zwischen Bauen und hier schon fertig wurde: der gebaute Job kennt die neuen Dateien nicht.
+            if (packageIds.Any(id => FilesChanging.ContainsKey(id) || FilesChangedUtc.GetValueOrDefault(id) > builtUtc))
                 throw new PackageBusyException(L["Files of this package are being changed; start the deployment afterwards."]);
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
                 if (await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && p.ReplacedUtc > builtUtc, ct))
@@ -162,6 +169,7 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     private async Task EndFileChangeAsync(int id)
     {
         await ApprovalLock.WaitAsync();
+        FilesChangedUtc[id] = DateTime.UtcNow;
         if (FilesChanging[id] == 1)
         {
             FilesChanging.Remove(id);
