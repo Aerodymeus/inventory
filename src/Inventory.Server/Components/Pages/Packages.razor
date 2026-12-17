@@ -207,7 +207,15 @@ else
             yesText: L["Delete"], cancelText: L["Cancel"]);
         if (confirmed != true)
             return;
-        await PackageService.DeleteAsync(package.Id);
+        try
+        {
+            await PackageService.DeleteAsync(package.Id);
+        }
+        catch (PackageBusyException e)
+        {
+            Snackbar.Add(e.Message, Severity.Warning);
+            return;
+        }
         await Audit.LogAsync(L["Package deleted"], package.Name);
         Snackbar.Add(L["Package deleted."], Severity.Success);
         _packages = await PackageService.ListAsync();

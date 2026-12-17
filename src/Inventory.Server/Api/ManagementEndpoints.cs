@@ -131,7 +131,7 @@ public static class ManagementEndpoints
             await service.DeleteAsync(id, ct);
             await audit.LogAsync(http.Actor(), "Package deleted via API", package.Name, ct);
             return Results.NoContent();
-        }).WithSummary("Delete package").WithDescription("Deletes the package including its files. Past deployments stay in the history.").Produces(204).Produces(404);
+        }).WithSummary("Delete package").WithDescription("Deletes the package including its files. Past deployments stay in the history. 409 while a running deployment uses the package.").Produces(204).Produces(404).Produces(409);
 
         packages.MapPost("{id:int}/steps", async (int id, StepRequest request, PackageService service, AuditService audit, HttpContext http, CancellationToken ct) =>
         {

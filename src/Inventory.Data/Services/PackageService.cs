@@ -671,16 +671,21 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         return (package, true);
     }
 
+    /// <exception cref="PackageBusyException">Ein laufender Job hält das Paket fest: er kopiert seine Dateien womöglich noch.</exception>
     public async Task DeleteAsync(int id, CancellationToken ct = default)
     {
-        await GraphLock.WaitAsync(ct);
-        try
+        // Wie jede Dateiänderung: nicht unter einem laufenden Job, und ein Hochladen oder Import ist erst fertig. Vor GraphLock wie beim Ersetzen.
+        await using (await BeginFileChangeAsync(id, ct, revokeFirst: false))
         {
-            await DeleteCoreAsync(id, ct);
-        }
-        finally
-        {
-            GraphLock.Release();
+            await GraphLock.WaitAsync(ct);
+            try
+            {
+                await DeleteCoreAsync(id, ct);
+            }
+            finally
+            {
+                GraphLock.Release();
+            }
         }
     }
 

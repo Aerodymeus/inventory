@@ -800,6 +800,19 @@ public sealed class PackageTests : IDisposable
         Assert.Equal("neu", Assert.Single((await _packages.GetAsync(package.Id))!.Steps).Definition.Name);
     }
 
+    /// <summary>Ein Paket, das ein laufender Job festhält, wird nicht gelöscht: der Job kopiert seine Dateien womöglich noch.</summary>
+    [Fact]
+    public async Task A_package_in_a_running_job_is_not_deleted()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("x"), null);
+        await using (await _packages.PinAsync([package.Id], DateTime.UtcNow))
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.DeleteAsync(package.Id));
+        Assert.NotNull(await _packages.GetAsync(package.Id));
+        await _packages.DeleteAsync(package.Id);
+        Assert.Null(await _packages.GetAsync(package.Id));
+    }
+
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>
     [Fact]
     public async Task A_job_built_before_a_replacement_is_not_pinned()
