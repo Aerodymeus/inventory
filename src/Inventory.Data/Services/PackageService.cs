@@ -103,7 +103,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// laufende Änderung bzw. einen Ersatz seit <paramref name="builtUtc"/> und lehnt mit <see cref="PackageBusyException"/> ab.
     /// </summary>
     /// <param name="save">Läuft unter der Sperre vor dem Festhalten, z. B. das Anlegen des Deployments.</param>
-    public async Task<PackagePin> PinAsync(IReadOnlyCollection<int> packageIds, DateTime builtUtc, Func<Task>? save = null, CancellationToken ct = default)
+    /// <param name="requireApproved">Jedes Paket muss noch freigegeben und seit <paramref name="builtUtc"/> unverändert sein: eine Bearbeitung
+    /// zwischen der Prüfung des Aufrufers und hier hebt die Freigabe auf, der gebaute Job liefe sonst ungeprüft.</param>
+    public async Task<PackagePin> PinAsync(IReadOnlyCollection<int> packageIds, DateTime builtUtc, Func<Task>? save = null, CancellationToken ct = default, bool requireApproved = false)
     {
         await ApprovalLock.WaitAsync(ct);
         try
@@ -113,6 +115,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
                 if (await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && p.ReplacedUtc > builtUtc, ct))
                     throw new PackageBusyException(L["The package was replaced while the deployment was being prepared; start it again."]);
+                else if (requireApproved && await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && (p.ApprovedUtc == null || p.ModifiedUtc > builtUtc), ct))
+                    throw new PackageBusyException(L["The package was changed while the deployment was being prepared; start it again."]);
             if (save is not null)
                 await save();
             foreach (var id in packageIds)
@@ -395,48 +399,55 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
                     throw new InvalidOperationException(L["This package would then contain itself."]);
             // Laufende Jobs holen die Dateien direkt aus dem Paketordner; ein Ersatz mittendrin mischte alte und neue. Wartende
             // Ziele bauen den Job neu und halten bei einem ungeprüften Ersatz an (DeploymentService.ContinueAsync).
-            bool inUse;
+            // Bis zum Ende als Dateiänderung angemeldet: ein PinAsync dazwischen sieht sie und startet nicht mit dem halb ersetzten Paket.
             await ApprovalLock.WaitAsync(ct);
             try
             {
-                inUse = InUse.ContainsKey(id);
+                if (InUse.ContainsKey(id))
+                    throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
+                FilesChanging[id] = FilesChanging.GetValueOrDefault(id) + 1;
             }
             finally
             {
                 ApprovalLock.Release();
             }
-            if (inUse)
-                throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
-            // Schreibsperre ab hier (SQLite: BEGIN IMMEDIATE), erst nach ApprovalLock: zwischen der Prüfung auf <paramref name="expected"/>
-            // und dem Ersetzen benennt niemand um. Neu gelesen, denn das geladene Paket kann vor der Sperre schon veraltet sein.
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            if (expected is not null && await db.Packages.AsNoTracking().Where(p => p.Id == id).Select(p => new { p.Name, p.ModifiedUtc }).FirstOrDefaultAsync(ct) is var now
-                && (now is null || now.Name != expected.Name || now.ModifiedUtc != expected.ModifiedUtc || now.ModifiedUtc != package.ModifiedUtc))
-                throw new InvalidOperationException(L["{0} was changed after the preview; load the preview again.", package.Name]);
+            try
+            {
+                // Schreibsperre ab hier (SQLite: BEGIN IMMEDIATE), erst nach ApprovalLock: zwischen der Prüfung auf <paramref name="expected"/>
+                // und dem Ersetzen benennt niemand um. Neu gelesen, denn das geladene Paket kann vor der Sperre schon veraltet sein.
+                await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                if (expected is not null && await db.Packages.AsNoTracking().Where(p => p.Id == id).Select(p => new { p.Name, p.ModifiedUtc }).FirstOrDefaultAsync(ct) is var now
+                    && (now is null || now.Name != expected.Name || now.ModifiedUtc != expected.ModifiedUtc || now.ModifiedUtc != package.ModifiedUtc))
+                    throw new InvalidOperationException(L["{0} was changed after the preview; load the preview again.", package.Name]);
 
-            package.ReplacedDefinition ??= JsonSerializer.Serialize(new Snapshot(package.Version, package.Description, package.Folder,
-                [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
-                [.. package.Dependencies.OrderBy(d => d.Order).Select(d => d.RequiredPackageId)],
-                package.Detection, package.VerifyAfterInstall, package.AskUser, package.MaxDeferrals, package.DeferMinutes, package.ApprovedBy, package.ApprovedUtc));
-            // Die Kopie bleibt die ältere (zuletzt freigegebene), die Zeit ist die des letzten Ersetzens: daran erkennen
-            // wartende Deployments, dass ihr Paket seit dem Start ersetzt wurde.
-            package.ReplacedUtc = DateTime.UtcNow;
+                package.ReplacedDefinition ??= JsonSerializer.Serialize(new Snapshot(package.Version, package.Description, package.Folder,
+                    [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
+                    [.. package.Dependencies.OrderBy(d => d.Order).Select(d => d.RequiredPackageId)],
+                    package.Detection, package.VerifyAfterInstall, package.AskUser, package.MaxDeferrals, package.DeferMinutes, package.ApprovedBy, package.ApprovedUtc));
+                // Die Kopie bleibt die ältere (zuletzt freigegebene), die Zeit ist die des letzten Ersetzens: daran erkennen
+                // wartende Deployments, dass ihr Paket seit dem Start ersetzt wurde.
+                package.ReplacedUtc = DateTime.UtcNow;
 
-            package.Version = draft.Version;
-            package.Description = draft.Description;
-            package.Folder = NormalizeFolder(draft.Folder);
-            db.PackageSteps.RemoveRange(package.Steps);
-            package.Steps = [.. draft.Steps.Select((s, i) => new PackageStep { Order = i + 1, NestedPackageId = s.NestedPackageId, Definition = s.Definition })];
-            package.Detection = draft.Detection;
-            package.VerifyAfterInstall = draft.VerifyAfterInstall;
-            package.ModifiedUtc = DateTime.UtcNow;
-            package.ApprovedBy = null;
-            package.ApprovedUtc = null;
-            // Auch wenn das Paket beim Laden schon ungeprüft war: eine Freigabe, die inzwischen erteilt wurde, fällt mit derselben Änderung.
-            db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
-            db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
-            await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
+                package.Version = draft.Version;
+                package.Description = draft.Description;
+                package.Folder = NormalizeFolder(draft.Folder);
+                db.PackageSteps.RemoveRange(package.Steps);
+                package.Steps = [.. draft.Steps.Select((s, i) => new PackageStep { Order = i + 1, NestedPackageId = s.NestedPackageId, Definition = s.Definition })];
+                package.Detection = draft.Detection;
+                package.VerifyAfterInstall = draft.VerifyAfterInstall;
+                package.ModifiedUtc = DateTime.UtcNow;
+                package.ApprovedBy = null;
+                package.ApprovedUtc = null;
+                // Auch wenn das Paket beim Laden schon ungeprüft war: eine Freigabe, die inzwischen erteilt wurde, fällt mit derselben Änderung.
+                db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
+                db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
+            finally
+            {
+                await EndFileChangeAsync(id);
+            }
         }
         finally
         {

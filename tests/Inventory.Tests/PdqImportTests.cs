@@ -753,6 +753,31 @@ public class PdqImportTests
         Assert.Equal((min, below), (conditions.MinOsVersion, conditions.BelowOsVersion));
     }
 
+    /// <summary>Ein System, das PDQ neuer kennt: allein entfällt die Bedingung mit Hinweis, neben bekannten fehlt es im Bereich mit Hinweis.</summary>
+    [Theory]
+    [InlineData("Windows12", null, null, "the condition is dropped")]
+    [InlineData("Windows10, Windows12", "10.0", "10.0.22000", "not part of the version range")]
+    public void Unknown_operating_systems_are_reported(string versions, string? min, string? below, string warning)
+    {
+        var item = One(Install(@"$(Repository)\a.msi"), $"<PackageStepCondition><Architecture>Both</Architecture><Version>{versions}</Version><TypeName>OperatingSystem</TypeName></PackageStepCondition>");
+        var conditions = item.Package.Steps[0].Definition.Conditions;
+        Assert.Equal((min, below), (conditions?.MinOsVersion, conditions?.BelowOsVersion));
+        Assert.Contains(item.Warnings, w => w.Contains(warning));
+    }
+
+    /// <summary>Der Upload aus dem Browser lässt sich nicht zurückspulen; gelesen wird dann die Kopie von vorn.</summary>
+    [Fact]
+    public void A_non_seekable_xml_stream_is_read()
+    {
+        using var stream = new NonSeekable(Encoding.UTF8.GetBytes(Export));
+        Assert.NotEmpty(PdqImporter.ReadXml(stream, L));
+    }
+
+    private sealed class NonSeekable(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+    }
+
     [Fact]
     public void Unset_run_as_warns_once_that_pdq_used_the_deploy_user()
     {

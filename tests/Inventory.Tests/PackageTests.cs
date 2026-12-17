@@ -744,6 +744,20 @@ public sealed class PackageTests : IDisposable
         await _packages.ReplaceAsync(inner.Id, draft);
     }
 
+    /// <summary>Wird die Freigabe zwischen der Prüfung und dem Festhalten zurückgezogen, startet ein strenges Deployment nicht.</summary>
+    [Fact]
+    public async Task A_strict_pin_refuses_a_package_changed_since_the_job_was_built()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        await _packages.ApproveAsync(package.Id, "admin");
+        var builtUtc = DateTime.UtcNow;
+        await _packages.SaveStepAsync(package.Id, null, Command("neu"), null);
+        await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc, requireApproved: true));
+        // Ohne Strenge wie bisher: nur ein Ersatz seit dem Bauen hält an.
+        await using (await _packages.PinAsync([package.Id], builtUtc)) { }
+    }
+
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>
     [Fact]
     public async Task A_job_built_before_a_replacement_is_not_pinned()

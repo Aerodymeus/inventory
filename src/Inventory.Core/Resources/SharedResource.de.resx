@@ -12194,4 +12194,13 @@
   <data name="Installers are copied only by a server running on Windows; they are started from the share." xml:space="preserve">
     <value>Installer kopiert nur ein Server unter Windows; sie werden von der Freigabe gestartet.</value>
   </data>
+  <data name="The package was changed while the deployment was being prepared; start it again." xml:space="preserve">
+    <value>Das Paket wurde geändert, während das Deployment vorbereitet wurde; starten Sie es erneut.</value>
+  </data>
+  <data name="&quot;{0}&quot;: operating systems &quot;{1}&quot; are unknown; the condition is dropped and the step runs on every operating system." xml:space="preserve">
+    <value>„{0}“: Die Betriebssysteme „{1}“ sind unbekannt; die Bedingung entfällt, und der Schritt läuft auf jedem Betriebssystem.</value>
+  </data>
+  <data name="&quot;{0}&quot;: unknown operating systems &quot;{1}&quot; are not part of the version range." xml:space="preserve">
+    <value>„{0}“: Die unbekannten Betriebssysteme „{1}“ gehören nicht zum Versionsbereich.</value>
+  </data>
 </root>

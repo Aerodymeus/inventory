@@ -64,6 +64,7 @@ public static class PdqImporter
         {
             var buffer = new MemoryStream();
             xml.CopyTo(buffer);
+            buffer.Position = 0;
             xml = buffer;
         }
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = true };
@@ -594,17 +595,24 @@ public static class PdqImporter
                 // Der Bereich umfasst alle gewählten Systeme, Client wie Server. Obergrenze je Art das nächste nicht gewählte
                 // System über dem höchsten gewählten; die höhere der beiden, damit kein gewähltes System herausfällt.
                 var selected = OsVersions.Where(o => names.Contains(o.Name)).ToList();
-                if (selected.Count > 0)
+                // Ein System, das PDQ neuer kennt als diese Liste, fiele sonst still aus der Bedingung.
+                var unknown = names.Where(n => OsVersions.All(o => o.Name != n)).ToList();
+                if (selected.Count == 0)
                 {
-                    var lowest = selected.MinBy(o => Version.Parse(o.Version));
-                    target.MinOsVersion = lowest.Version == "6.0" ? null : lowest.Version;
-                    var bounds = selected.GroupBy(o => o.Server).Select(kind =>
-                    {
-                        var highest = kind.Max(o => Version.Parse(o.Version))!;
-                        return OsVersions.Where(o => o.Server == kind.Key && Version.Parse(o.Version) > highest).Select(o => Version.Parse(o.Version)).Min();
-                    }).ToList();
-                    target.BelowOsVersion = bounds.Any(b => b is null) ? null : bounds.Max()!.ToString();
+                    c.Warn(c.L["\"{0}\": operating systems \"{1}\" are unknown; the condition is dropped and the step runs on every operating system.", title, string.Join(", ", names)]);
+                    break;
                 }
+                if (unknown.Count > 0)
+                    c.Warn(c.L["\"{0}\": unknown operating systems \"{1}\" are not part of the version range.", title, string.Join(", ", unknown)]);
+                var lowest = selected.MinBy(o => Version.Parse(o.Version));
+                target.MinOsVersion = lowest.Version == "6.0" ? null : lowest.Version;
+                var bounds = selected.GroupBy(o => o.Server).Select(kind =>
+                {
+                    var highest = kind.Max(o => Version.Parse(o.Version))!;
+                    // Min über eine Klasse: null ohne höheres System (offener Bereich), keine Ausnahme.
+                    return OsVersions.Where(o => o.Server == kind.Key && Version.Parse(o.Version) > highest).Select(o => Version.Parse(o.Version)).Min();
+                }).ToList();
+                target.BelowOsVersion = bounds.Any(b => b is null) ? null : bounds.Max()!.ToString();
                 c.Warn(c.L["\"{0}\": operating systems \"{1}\" taken over as a version range; client and server are not distinguished.", title, string.Join(", ", names)]);
                 break;
             case "LoggedOnUser":

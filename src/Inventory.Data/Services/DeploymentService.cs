@@ -225,7 +225,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             {
                 db.Deployments.Add(deployment);
                 await db.SaveChangesAsync(ct);
-            }, ct);
+            }, ct, requireApproved: options.RequireApproved);
         }
 
         Launch(deployment, [.. deployment.Targets.Where(t => t.Status == TargetStatus.Queued)], built, pin, checkOnline: retryOffline);
@@ -270,7 +270,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         if (changed is not null)
             throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
         // Festhalten bis zum Ende des Laufs; ein Ersatz seit dem Bauen lässt es scheitern, dann baut der nächste Takt neu.
-        return (built, await packages.PinAsync(built.PackageIds, builtUtc, ct: ct));
+        return (built, await packages.PinAsync(built.PackageIds, builtUtc, ct: ct, requireApproved: deployment.RequireApproved));
     }
 
     /// <param name="pin">Hält die Pakete des Jobs fest, bis der Lauf endet (siehe <see cref="PackageService.PinAsync"/>).</param>
