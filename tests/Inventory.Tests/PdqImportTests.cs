@@ -460,6 +460,28 @@ public class PdqImportTests
         }
     }
 
+    /// <summary>Wie die Spalte (NOCASE) unterscheidet der Namensvergleich nur A–Z nicht nach Groß/klein: "überwachung" ist frei.</summary>
+    [Fact]
+    public async Task Names_differing_beyond_ascii_case_do_not_conflict()
+    {
+        using var db = new TestDb();
+        var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
+        try
+        {
+            var packages = new PackageService(db, new PackageRepository(repoDir));
+            var catalog = new CatalogService(db, new CatalogTests.FakeCatalog(), packages, new CollectionService(db), new AuditService(db), TimeProvider.System, "test", "index", "versions");
+            await packages.SaveAsync(null, "Überwachung", null, null);
+            var xml = ThreeViewers().Replace("<Name>Viewer (2)</Name>", "<Name>überwachung</Name>").Replace("<Name>Viewer</Name>", "<Name>ÜBERWACHUNG</Name>");
+            var preview = await new PdqImportService(db, packages, catalog).ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(xml)), "p.xml", null);
+            Assert.Equal(["ÜBERWACHUNG (2)", "überwachung", "ÜBERWACHUNG (3)"], preview.Rows.Select(r => r.Name));
+            Assert.False(preview.Rows[1].HasConflict);
+        }
+        finally
+        {
+            Directory.Delete(repoDir, recursive: true);
+        }
+    }
+
     private static string ThreeViewers() => """
         <AdminArsenal.Export Code="PDQDeploy" Version="20.2.31.0"><Folder><Name>Packages</Name><Children type="list">
         """ + string.Concat(new[] { (@"A\Viewer", "Viewer"), (@"B\Viewer (2)", "Viewer (2)"), (@"C\Viewer", "Viewer") }.Select(p => $"""
@@ -500,6 +522,18 @@ public class PdqImportTests
             await packages.DeleteAsync(existing.Id);
             result = await import.ImportAsync([stale], new AuditActor("admin"));
             Assert.Single(result.Errors);
+
+            // Nach der Vorschau umbenannt: das Paket passt nicht mehr zu dem, was der Benutzer gesehen hat, und bleibt.
+            var other = await packages.SaveAsync(null, "Viewer", null, null);
+            preview = await import.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(ThreeViewers())), "p.xml", null);
+            stale = preview.Rows[0];
+            Assert.Equal(other.Id, stale.Existing?.Id);
+            stale.Action = PdqConflict.Replace;
+            await packages.SaveAsync(other.Id, "Viewer alt", null, null);
+            result = await import.ImportAsync([stale], new AuditActor("admin"));
+            Assert.Contains(result.Errors, e => e.Contains("changed after the preview"));
+            Assert.Equal(0, result.Replaced);
+            Assert.Empty((await packages.GetAsync(other.Id))!.Steps);
         }
         finally
         {
@@ -1088,7 +1122,8 @@ public class PdqImportTests
     /// Ersetzen mit handgebauten Dateien: <paramref name="files"/> relativ zum PDQ-Repository, <paramref name="old"/> liegt
     /// vorher im Paketordner. Liefert die Fehler und die Dateien danach.
     /// </summary>
-    private static async Task<(List<string> Errors, List<string> Files)> ReplaceWithFilesAsync(Action<string> prepare, string[] old, (string Source, string Relative, bool Directory)[] files, string? installer = null)
+    /// <param name="locked">Datei relativ zum PDQ-Repository, die während des Imports nicht lesbar ist.</param>
+    private static async Task<(List<string> Errors, List<string> Files)> ReplaceWithFilesAsync(Action<string> prepare, string[] old, (string Source, string Relative, bool Directory)[] files, string? installer = null, string? locked = null)
     {
         using var db = new TestDb();
         var repoDir = Directory.CreateTempSubdirectory("inventory-pdq-").FullName;
@@ -1104,6 +1139,7 @@ public class PdqImportTests
             var item = new PdqImportItem { Path = @"Packages\Viewer", Folder = "", Package = new Package { Name = "Viewer" } };
             item.Package.Steps.Add(new PackageStep { Definition = installer is null ? new JobStep { Name = "c", Type = StepType.Command, Script = "echo" } : new JobStep { Name = "i", Type = StepType.Install, File = installer } });
             item.Files.AddRange(files.Select(f => new PdqFile(Path.Combine(pdqRepo, f.Source), f.Relative, f.Directory)));
+            using var hold = locked is null ? null : new FileStream(Path.Combine(pdqRepo, locked), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             var result = await new PdqImportService(db, packages, catalog).ImportAsync([new PdqImportRow { Item = item, Name = "Viewer", Existing = existing, Action = PdqConflict.Replace }], new AuditActor("admin"));
             return (result.Errors, [.. packages.Repository.List(existing.Id).Select(f => f.RelativePath)]);
         }
@@ -1148,6 +1184,20 @@ public class PdqImportTests
         }, [@"Tools\setup.exe", @"Tools\obsolete.dll", @"Other\keep.txt"], [("Tools", "Tools", true)]);
         Assert.Empty(errors);
         Assert.Equal([@"Other\keep.txt", @"Tools\setup.exe"], files.Order());
+    }
+
+    /// <summary>Eine unlesbare Datei im Ordner fehlt im Paket; die übrigen werden trotzdem kopiert und bleiben.</summary>
+    [Fact]
+    public async Task An_unreadable_file_in_a_folder_does_not_stop_the_other_files()
+    {
+        var (errors, files) = await ReplaceWithFilesAsync(repo =>
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "Tools"));
+            foreach (var name in new[] { "a.dll", "b.dll", "c.dll" })
+                File.WriteAllText(Path.Combine(repo, "Tools", name), "neu");
+        }, [@"Tools\a.dll", @"Tools\b.dll", @"Tools\c.dll"], [("Tools", "Tools", true)], locked: Path.Combine("Tools", "b.dll"));
+        Assert.Contains(errors, e => e.Contains("b.dll could not be copied"));
+        Assert.Equal([@"Tools\a.dll", @"Tools\c.dll"], files.Order());
     }
 
     /// <summary>Fehlt der Installer im mitkopierten Ordner, bleibt nicht die alte Version im Paket stehen.</summary>

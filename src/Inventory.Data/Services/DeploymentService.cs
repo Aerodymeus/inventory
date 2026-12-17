@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Text;
 using Inventory.Contracts;
@@ -113,6 +113,8 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
     private readonly ConcurrentDictionary<CancellationToken, int[]> _runTargets = new();
     /// <summary>Hart beendete Läufe: kehren sie doch noch zurück, schreiben sie nichts mehr – ihr Stand ist schon gespeichert.</summary>
     private readonly ConcurrentDictionary<CancellationToken, byte> _abandoned = new();
+    /// <summary>Die festgehaltenen Pakete jedes Laufs: ein hart beendeter Lauf gibt sie sofort frei, nicht erst, wenn er zurückkehrt.</summary>
+    private readonly ConcurrentDictionary<CancellationToken, PackageService.PackagePin> _runPins = new();
     private readonly ConcurrentDictionary<int, LiveTarget> _live = new();
 
     /// <summary>Wird aus Hintergrund-Threads ausgelöst, sobald sich an einem Deployment etwas ändert.</summary>
@@ -276,6 +278,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
     {
         var cts = new CancellationTokenSource();
         _runTargets[cts.Token] = [.. targets.Select(t => t.Id)];
+        _runPins[cts.Token] = pin;
         _running[deployment.Id] = cts;
         _ = Task.Run(() => RunAsync(deployment, targets, built, pin, checkOnline, cts));
     }
@@ -302,6 +305,10 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             {
                 _abandoned[cts.Token] = 0;
                 await AbandonAsync(deploymentId, targetIds);
+                // Ein Transport, der den Abbruch nicht beachtet, hielte die Pakete sonst für immer fest. Er liest danach keine
+                // Paketdateien mehr: die Transporte prüfen den (abgebrochenen) Token vor jeder Datei.
+                if (_runPins.TryRemove(cts.Token, out var pin))
+                    await pin.DisposeAsync();
                 _running.TryRemove(new KeyValuePair<int, CancellationTokenSource>(deploymentId, cts));
             }
         }
@@ -719,6 +726,7 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         finally
         {
             // Zuerst: wer auf das Ende des Laufs wartet (Deployment fertig), darf die Pakete danach ersetzen.
+            _runPins.TryRemove(cts.Token, out _);
             await pin.DisposeAsync();
             var abandoned = _abandoned.TryRemove(cts.Token, out _);
             _runTargets.TryRemove(cts.Token, out _);

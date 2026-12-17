@@ -12188,4 +12188,7 @@
   <data name="{0}: the old file {1} could not be removed; delete it before approving the package: {2}" xml:space="preserve">
     <value>{0}: Die alte Datei {1} ließ sich nicht entfernen; löschen Sie sie, bevor Sie das Paket freigeben: {2}</value>
   </data>
+  <data name="{0} was changed after the preview; load the preview again." xml:space="preserve">
+    <value>{0} wurde nach der Vorschau geändert; laden Sie die Vorschau neu.</value>
+  </data>
 </root>

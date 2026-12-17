@@ -35,7 +35,8 @@ namespace Inventory.Data.Migrations
                 table: "Deployments",
                 type: "INTEGER",
                 nullable: false,
-                defaultValue: false);
+                // Bestehende Deployments wissen nicht, ob ihr Starter freigeben durfte: vorsichtshalber nur mit Freigabe fortsetzen.
+                defaultValue: true);
         }
 
         /// <inheritdoc />

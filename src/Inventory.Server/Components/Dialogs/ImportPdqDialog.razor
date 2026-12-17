@@ -353,7 +353,13 @@
         remember(take);
         foreach (var row in _preview!.Rows.Where(category))
             row.Selected = take;
-        var byItem = _preview.Rows.ToDictionary(r => r.Item);
+        SelectEmbedded();
+    }
+
+    /// <summary>Was ein ausgewähltes Paket einbettet, wird mit ausgewählt: ohne es fehlten dem Paket nach dem Import Schritte.</summary>
+    private void SelectEmbedded()
+    {
+        var byItem = _preview!.Rows.ToDictionary(r => r.Item);
         var pending = new Stack<PdqImportRow>(_preview.Rows.Where(r => r.Selected));
         while (pending.TryPop(out var row))
             foreach (var nested in row.Item.Nested)
@@ -407,6 +413,13 @@
     {
         foreach (var row in Below(folder))
             row.Selected = selected;
+        SelectEmbedded();
+    }
+
+    private void SelectRow(PdqImportRow row, bool selected)
+    {
+        row.Selected = selected;
+        SelectEmbedded();
     }
 
     private RenderFragment TreeLevel(string parent) => __builder =>
@@ -430,7 +443,7 @@
             <MudTreeViewItem T="string" Value="@("package:" + row.Item.Path + row.GetHashCode())" Icon="@Icons.Material.Filled.Inventory2">
                 <BodyContent>
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Style="width: 100%">
-                        <MudCheckBox @bind-Value="row.Selected" Dense="true" Size="Size.Small" aria-label="@row.Item.Package.Name" />
+                        <MudCheckBox T="bool" Value="row.Selected" ValueChanged="@(v => SelectRow(row, v))" Dense="true" Size="Size.Small" aria-label="@row.Item.Package.Name" />
                         @if (row.HasConflict && row.Action == PdqConflict.Rename && !row.UseCatalog)
                         {
                             <MudTextField @bind-Value="row.Name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 240px" Immediate="true" aria-label="@L["New name for {0}", row.Item.Package.Name]" HelperText="@L["Name \"{0}\" is taken.", row.Item.Package.Name]" />

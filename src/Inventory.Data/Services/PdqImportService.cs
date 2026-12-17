@@ -97,9 +97,9 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         // Wie die Spalte (NOCASE): nur A–Z ohne Groß/klein, "Überwachung" und "überwachung" sind verschiedene Pakete.
         var all = await db.Packages.AsNoTracking().ToListAsync(ct);
         var existing = all.ToDictionary(p => NoCase(p.Name));
-        var taken = new HashSet<string>(all.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var taken = new HashSet<string>(all.Select(p => p.Name), AsciiNoCase.Instance);
+        var seen = new HashSet<string>(AsciiNoCase.Instance);
+        var nextSuffix = new Dictionary<string, int>(AsciiNoCase.Instance);
         var rows = new List<PdqImportRow>();
         foreach (var item in items.OrderBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
         {
@@ -163,23 +163,43 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     byProgram[program] = entry = (PdqSoftware.Words(program), []);
                 entry.Computers.Add(computer);
             }
+        // Programme je Wort: ein Paket passt nur zu Programmen, die all seine Wörter haben, also auch sein seltenstes.
+        var byWord = new Dictionary<string, List<string>>();
+        foreach (var (program, entry) in byProgram)
+            foreach (var word in entry.Words)
+            {
+                if (!byWord.TryGetValue(word, out var list))
+                    byWord[word] = list = [];
+                list.Add(program);
+            }
 
         foreach (var row in rows)
         {
+            ct.ThrowIfCancellationRequested();
             row.InstalledPrograms = [];
             row.InstalledOn = null;
             // Ohne jede Softwareliste ist "nicht installiert" nicht belegt.
             if (!row.Checkable || software.Count == 0)
                 continue;
             var words = PdqSoftware.Words(row.Item.Package.Name);
-            var hits = byProgram.Where(p => PdqSoftware.Matches(words, p.Value.Words)).ToList();
-            row.InstalledOn = hits.SelectMany(h => h.Value.Computers).Distinct().Count();
-            row.InstalledPrograms = [.. hits.Select(h => (h.Key, h.Value.Computers.Count)).OrderByDescending(h => h.Item2).Take(10)];
+            // Ein Wort ohne Programm ergibt null und damit keine Kandidaten.
+            var candidates = words.Select(w => byWord.GetValueOrDefault(w)).MinBy(l => l?.Count ?? 0) ?? [];
+            var hits = candidates.Where(p => PdqSoftware.Matches(words, byProgram[p].Words)).Select(p => (Name: p, byProgram[p].Computers)).ToList();
+            row.InstalledOn = hits.SelectMany(h => h.Computers).Distinct().Count();
+            row.InstalledPrograms = [.. hits.Select(h => (h.Name, h.Computers.Count)).OrderByDescending(h => h.Item2).Take(10)];
         }
         return new PdqInstalledCheck(software.Count, fromInventory, fromPdq, pdq?.LastScanUtc, pdq?.Warning);
     }
 
     private static string NoCase(string name) => string.Concat(name.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
+
+    /// <summary>Namensvergleich wie die Spalte (NOCASE): nur A–Z ohne Groß/klein.</summary>
+    private sealed class AsciiNoCase : IEqualityComparer<string>
+    {
+        public static readonly AsciiNoCase Instance = new();
+        public bool Equals(string? x, string? y) => x is null || y is null ? x == y : NoCase(x) == NoCase(y);
+        public int GetHashCode(string s) => NoCase(s).GetHashCode(StringComparison.Ordinal);
+    }
 
     /// <summary>"Name (2)", "Name (3)" … bis der Name frei ist.</summary>
     /// <param name="next">Nächste zu prüfende Nummer je Name: viele gleiche Namen fangen so nicht jedes Mal bei 2 an.</param>
@@ -335,7 +355,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     // ReplaceAsync hebt sie mit dem neuen Stand zusammen auf.
                     await using (var change = await packages.BeginFileChangeAsync(row.Existing.Id, ct, revokeFirst: false))
                     {
-                        await packages.ReplaceAsync(row.Existing.Id, draft, ct);
+                        await packages.ReplaceAsync(row.Existing.Id, draft, row.Existing, ct);
                         change.Revoke = true;
                         ids[row.Item] = row.Existing.Id;
                         changed.Add(L["{0} (replaced)", row.Name]);
@@ -351,7 +371,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     // Nur der Name und seine Ersatznamen "Name (n)": über den Index, nicht alle Pakete je Zeile.
                     var prefix = name + " (";
                     var names = (await check.Packages.AsNoTracking().Where(p => p.Name == name || p.Name.StartsWith(prefix)).Select(p => p.Name)
-                        .ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        .ToListAsync(ct)).ToHashSet(AsciiNoCase.Instance);
                     if (names.Contains(name))
                     {
                         var unique = UniqueName(name, names);
@@ -410,9 +430,18 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                             errors.Add(L["\"{0}\": {1} has the same name as a file of another step and is not copied.", row.Name, path]);
                         continue;
                     }
-                    await using (var stream = File.OpenRead(path))
-                        await packages.Repository.SaveAsync(packageId, relative, stream, ct);
-                    written[relative] = path;
+                    try
+                    {
+                        await using (var stream = File.OpenRead(path))
+                            await packages.Repository.SaveAsync(packageId, relative, stream, ct);
+                        written[relative] = path;
+                    }
+                    // Eine unlesbare Datei in einem Ordner: die übrigen werden trotzdem kopiert. Die alte Kopie dieser einen
+                    // entfernt RemoveStale unten, sie gehört nicht zum neuen Stand.
+                    catch (Exception e) when (file.Directory && e is IOException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        errors.Add(L["{0}: {1} could not be copied and is missing in the package: {2}", row.Name, path, e.Message]);
+                    }
                 }
             }
             // ArgumentException: der Paketordner lehnt einen Zielpfad ab; das betrifft nur diese Datei, nicht den ganzen Import.

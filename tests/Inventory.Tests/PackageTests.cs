@@ -184,6 +184,8 @@ public sealed class PackageTests : IDisposable
         Assert.Equal(TargetStatus.Cancelled, target.Status);
         Assert.Contains("may still be running", target.Error);
         Assert.NotNull(target.FinishedUtc);
+        // Der hängende Lauf hält das Paket nicht mehr fest: Dateien und Ersatz gehen wieder.
+        await using (await _packages.BeginFileChangeAsync(package.Id)) { }
 
         // Meldet sich die Verbindung doch noch, räumt der alte Lauf nur auf und überschreibt den gespeicherten Stand nicht.
         transport.Release.SetResult();

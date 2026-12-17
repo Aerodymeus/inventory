@@ -205,7 +205,8 @@ public static class ManagementEndpoints
                 service.Repository.Delete(id, path);
             await audit.LogAsync(http.Actor(), "Package file deleted via API", $"{package.Name}: {path}", ct);
             return Results.NoContent();
-        }).WithSummary("Delete file").Produces(204).Produces(400).Produces(404);
+        }).WithSummary("Delete file").WithDescription("409 while a running deployment uses the package; try again when it is done.")
+            .Produces(204).Produces(400).Produces(404).Produces(409);
 
         var deployments = app.MapGroup("/api/deployments").WithTags("Deployments").AddEndpointFilter(MapErrors).WritesRequire(Permissions.DeployStart);
 
@@ -489,6 +490,11 @@ public static class ManagementEndpoints
         catch (KeyNotFoundException ex)
         {
             return Results.NotFound(ex.Message);
+        }
+        // Vorübergehend wie beim Hochladen: ein laufendes Deployment hält das Paket, später erneut versuchen.
+        catch (PackageBusyException ex)
+        {
+            return Results.Conflict(ex.Message);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {

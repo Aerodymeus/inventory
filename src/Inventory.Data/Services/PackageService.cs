@@ -379,7 +379,8 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// ist der zuletzt freigegebene Stand. Name, Dateien und Voraussetzungen bleiben. Die alte Erkennung bliebe sonst aktiv
     /// und ließe den Runner die neuen Schritte überspringen, wo die alte Version installiert ist.
     /// </summary>
-    public async Task ReplaceAsync(int id, Package draft, CancellationToken ct = default)
+    /// <param name="expected">Der Stand, den der Aufrufer gesehen hat (Vorschau): wurde das Paket seitdem umbenannt oder geändert, wird nichts ersetzt.</param>
+    public async Task ReplaceAsync(int id, Package draft, Package? expected = null, CancellationToken ct = default)
     {
         await GraphLock.WaitAsync(ct);
         try
@@ -406,6 +407,12 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             }
             if (inUse)
                 throw new InvalidOperationException(L["The package is being deployed right now; replace it when the running deployments are done."]);
+            // Schreibsperre ab hier (SQLite: BEGIN IMMEDIATE), erst nach ApprovalLock: zwischen der Prüfung auf <paramref name="expected"/>
+            // und dem Ersetzen benennt niemand um. Neu gelesen, denn das geladene Paket kann vor der Sperre schon veraltet sein.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (expected is not null && await db.Packages.AsNoTracking().Where(p => p.Id == id).Select(p => new { p.Name, p.ModifiedUtc }).FirstOrDefaultAsync(ct) is var now
+                && (now is null || now.Name != expected.Name || now.ModifiedUtc != expected.ModifiedUtc || now.ModifiedUtc != package.ModifiedUtc))
+                throw new InvalidOperationException(L["{0} was changed after the preview; load the preview again.", package.Name]);
 
             package.ReplacedDefinition ??= JsonSerializer.Serialize(new Snapshot(package.Version, package.Description, package.Folder,
                 [.. package.Steps.OrderBy(s => s.Order).Select(s => new SnapshotStep(s.NestedPackageId, s.Definition))],
@@ -429,6 +436,7 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             db.Entry(package).Property(p => p.ApprovedBy).IsModified = true;
             db.Entry(package).Property(p => p.ApprovedUtc).IsModified = true;
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         finally
         {
