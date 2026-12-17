@@ -305,8 +305,9 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
             {
                 _abandoned[cts.Token] = 0;
                 await AbandonAsync(deploymentId, targetIds);
-                // Ein Transport, der den Abbruch nicht beachtet, hielte die Pakete sonst für immer fest. Er liest danach keine
-                // Paketdateien mehr: die Transporte prüfen den (abgebrochenen) Token vor jeder Datei.
+                // Ein Transport, der den Abbruch nicht beachtet, hielte die Pakete sonst für immer fest. Danach startet kein Job mehr:
+                // SMB prüft den Token vor jeder Datei und vor dem Start, WinRM beendet beim Abbruch seine PowerShell samt Kopieren.
+                // Eine Kopie, die gerade läuft, hält ihre Quelle ohne Schreib-/Löschfreigabe offen: ein Ändern scheitert, statt zu mischen.
                 if (_runPins.TryRemove(cts.Token, out var pin))
                     await pin.DisposeAsync();
                 _running.TryRemove(new KeyValuePair<int, CancellationTokenSource>(deploymentId, cts));

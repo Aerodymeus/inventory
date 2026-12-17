@@ -778,6 +778,17 @@ public class PdqImportTests
         public override bool CanSeek => false;
     }
 
+    /// <summary>Nur ein Rechnername: "." und ".." meinten den Geräte-Namensraum des Inventory-Servers selbst.</summary>
+    [Theory]
+    [InlineData("pdq", true)]
+    [InlineData("pdq.firma.local", true)]
+    [InlineData(".", false)]
+    [InlineData("..", false)]
+    [InlineData("", false)]
+    [InlineData(@"pdq\C$", false)]
+    public void Only_a_computer_name_is_accepted_as_pdq_server(string host, bool valid) =>
+        Assert.Equal(valid, Inventory.Server.Services.PdqServerSource.IsHostName(host));
+
     [Fact]
     public void Unset_run_as_warns_once_that_pdq_used_the_deploy_user()
     {

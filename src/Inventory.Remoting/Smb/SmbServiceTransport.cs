@@ -102,6 +102,8 @@ public sealed partial class SmbServiceTransport(RunnerPackage runner, IStringLoc
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 File.Copy(file.LocalPath, destination, overwrite: true);
             }
+            // Ein abgebrochener (auch hart beendeter) Lauf startet nie einen Job: dessen Pakete können schon wieder geändert werden.
+            ct.ThrowIfCancellationRequested();
             File.WriteAllText(Path.Combine(jobDir, JobFiles.Manifest), JobJson.Serialize(job, indented: true), new UTF8Encoding(false));
         }
         catch (OperationCanceledException)

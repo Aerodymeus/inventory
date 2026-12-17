@@ -43,14 +43,20 @@ public sealed class PdqServerSource(IServiceProvider services, CredentialService
         return unc.Equals(standard, StringComparison.OrdinalIgnoreCase) ? [standard] : [unc, standard];
     }
 
+    /// <summary>
+    /// Nur ein Rechnername, kein Pfad: der Rest des Pfads ist fest. "." und ".." ergäben \\.\C$… bzw. \\..\C$…, den
+    /// Geräte-Namensraum des Inventory-Servers statt des PDQ-Servers.
+    /// </summary>
+    public static bool IsHostName(string host) =>
+        host.Length > 0 && host.Trim('.').Length > 0 && host.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|', ' ']) < 0;
+
     /// <summary>Kopiert die neueste Sicherung in eine temporäre Datei; der Aufrufer löscht sie.</summary>
     public async Task<Fetched> FetchAsync(string host, int credentialId, PdqProduct product, string? folder = null, CancellationToken ct = default)
     {
         if (!Supported || services.GetService<SmbServiceTransport>() is not { } smb)
             throw new InvalidOperationException(L["Fetching from the PDQ server needs an Inventory server running on Windows. Upload the file instead."]);
         host = host.Trim().TrimStart('\\');
-        // Nur ein Rechnername, kein Pfad: der Rest des Pfads ist fest.
-        if (host.Length == 0 || host.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|', ' ']) >= 0)
+        if (!IsHostName(host))
             throw new InvalidOperationException(L["Enter only the name of the PDQ server."]);
         var credential = await credentials.GetAsync(credentialId, ct) ?? throw new InvalidOperationException(L["The chosen credentials no longer exist."]);
         var folders = BackupFolders(host, product, folder) ?? throw new InvalidOperationException(L["Enter the backup folder as a local path on the PDQ server, for example D:\\PDQ\\Backups."]);
