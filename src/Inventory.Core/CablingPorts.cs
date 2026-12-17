@@ -83,9 +83,11 @@ public sealed record CablingPort(int Switch, string Name, string Category, bool 
 /// <param name="Via">Telefon oder Access Point am selben Port, über den er angeschlossen ist; <paramref name="ViaIcon"/> Phone oder AccessPoint.</param>
 /// <param name="Host">Bei VMs der Host (Schlüssel wie <see cref="CablingHost.Key"/>).</param>
 /// <param name="HostGuessed">Der Host ist nur vermutet: an ihrem Port hängt nur er.</param>
+/// <param name="Aliases">Bei einem Gerät unter mehreren Adressen die übrigen (<see cref="DeviceGroups"/>).</param>
 public sealed record CablingLocation(string Key, string Kind, string Name, string Icon, string? Href, string? Address, IReadOnlyList<string> Macs,
     bool Online, string? Node, int? Switch = null, string? Port = null, int? Vlan = null, bool Lldp = false, string? RemotePort = null, string? Mac = null,
-    string? Via = null, string? ViaNode = null, string? ViaIcon = null, string? Host = null, bool HostGuessed = false, bool Virtual = false);
+    string? Via = null, string? ViaNode = null, string? ViaIcon = null, string? Host = null, bool HostGuessed = false, bool Virtual = false,
+    IReadOnlyList<string>? Aliases = null);
 
 /// <summary>Ein Glied des Pfads: der Gesuchte, Telefon oder Access Point, Host, Switches bis zum Gateway.</summary>
 public sealed record CablingHop(string? Node, string Name, string Icon, string Kind, string? Address, string? Href, bool Guess = false);
@@ -188,10 +190,12 @@ public static class CablingPaths
         }
         int Score(CablingLocation l)
         {
-            if (string.Equals(l.Name, q, StringComparison.OrdinalIgnoreCase) || string.Equals(l.Address, q, StringComparison.OrdinalIgnoreCase)
+            // Ein Gerät unter mehreren Adressen findet die Suche unter jeder davon.
+            var addresses = (l.Aliases ?? []).Prepend(l.Address).OfType<string>().ToList();
+            if (string.Equals(l.Name, q, StringComparison.OrdinalIgnoreCase) || addresses.Any(a => string.Equals(a, q, StringComparison.OrdinalIgnoreCase))
                 || string.Equals(l.Name.Split('.')[0], q, StringComparison.OrdinalIgnoreCase))
                 return 0;
-            if (l.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) || (l.Address?.StartsWith(q, StringComparison.OrdinalIgnoreCase) ?? false))
+            if (l.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) || addresses.Any(a => a.StartsWith(q, StringComparison.OrdinalIgnoreCase)))
                 return 1;
             return l.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2 : -1;
         }
@@ -366,9 +370,42 @@ public static class CablingPaths
 /// <summary>Eine Gruppe nebeneinanderliegender Ports der Front: ab <paramref name="Start"/>, in zwei Reihen die ungeraden oben.</summary>
 public sealed record CablingFrontSection(int Start, int Count, bool TwoRows, bool Apart = false);
 
+/// <summary>Ein Portname zerlegt in Text davor, Portnummer und Text danach: "Port: 42 Gigabit - Level" → "Port: ", "42", " Gigabit - Level".</summary>
+public sealed record CablingPortName(string Prefix, string Number, string Suffix);
+
 /// <summary>Wie die Ports eines Blocks an der Front eines Switches liegen.</summary>
-public static class CablingFront
+public static partial class CablingFront
 {
+    /// <summary>
+    /// Die Portnummer im Namen: die Ziffern am Ende (GigabitEthernet1/0/24, Trk1), sonst die letzte für sich stehende Zahl,
+    /// weil der HP V1810-48G seine Ports "Port: 1 Gigabit - Level" nennt. Ports mit gleichem Text davor und danach bilden
+    /// einen Block. Ohne Zahl bleibt die Nummer leer.
+    /// </summary>
+    public static CablingPortName Split(string name)
+    {
+        var i = name.Length;
+        while (i > 0 && char.IsAsciiDigit(name[i - 1]))
+            i--;
+        if (i < name.Length)
+            return new CablingPortName(name[..i], name[i..], "");
+        var last = StandaloneNumber().Matches(name).LastOrDefault();
+        return last is null
+            ? new CablingPortName(name, "", "")
+            : new CablingPortName(name[..last.Index], last.Value, name[(last.Index + last.Length)..]);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![A-Za-z0-9])\d+(?![A-Za-z0-9])")]
+    private static partial System.Text.RegularExpressions.Regex StandaloneNumber();
+
+    /// <summary>
+    /// Ein Portname für Texte, die selbst „Port“ davorsetzen: ohne ein führendes „Port“ vor der Nummer („Port: 7 Gigabit - Level“
+    /// → „7 Gigabit - Level“, „Port  1“ → „1“). Andere Namen bleiben, auch „Port-channel1“.
+    /// </summary>
+    public static string WithoutPortWord(string name) => PortWord().Replace(name, "", 1);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*port\s*:?\s*(?=\d)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex PortWord();
+
     /// <summary>
     /// Ob die Portnummern eines Blocks lückenlos durchlaufen und ungerade beginnen (1, 2, 3 …): Nur dann liegen die ungeraden
     /// oben und die geraden darunter. Bei einer Lücke (1–8, 10–17) stimmte die Reihe danach nicht mehr.
