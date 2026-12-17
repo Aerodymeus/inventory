@@ -363,8 +363,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                     // ReplaceAsync hebt sie mit dem neuen Stand zusammen auf.
                     await using (var change = await packages.BeginFileChangeAsync(row.Existing.Id, ct, revokeFirst: false))
                     {
-                        await packages.ReplaceAsync(row.Existing.Id, draft, row.Existing, ct);
-                        change.Revoke = true;
+                        // Setzt change.Revoke nach dem Speichern selbst.
+                        await packages.ReplaceAsync(row.Existing.Id, draft, row.Existing, change, ct);
                         ids[row.Item] = row.Existing.Id;
                         changed.Add(L["{0} (replaced)", row.Name]);
                         await CopyFilesAsync(row, row.Existing.Id, errors, ct);

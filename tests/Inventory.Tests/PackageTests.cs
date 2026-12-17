@@ -735,7 +735,7 @@ public sealed class PackageTests : IDisposable
         {
             // Das Geflecht ändert sich danach: der laufende Job behält trotzdem die gebauten Pakete.
             await _packages.SetDependenciesAsync(outer.Id, []);
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _packages.ReplaceAsync(inner.Id, draft));
+            var refused = await Assert.ThrowsAsync<PackageBusyException>(() => _packages.ReplaceAsync(inner.Id, draft));
             Assert.Contains("being deployed right now", refused.Message);
             // Auch Dateien nicht: der laufende Job läse sie erst beim Übertragen, mit dem alten Manifest.
             await Assert.ThrowsAsync<PackageBusyException>(() => _packages.BeginFileChangeAsync(inner.Id));
@@ -769,6 +769,35 @@ public sealed class PackageTests : IDisposable
             await _packages.Repository.SaveAsync(package.Id, "setup.exe", new MemoryStream("neu"u8.ToArray()));
         await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc));
         await using (await _packages.PinAsync([package.Id], DateTime.UtcNow)) { }
+    }
+
+    /// <summary>Ein Vorgang, der nichts ändert (keine Schattenkopie, nichts geschrieben), hält einen vorher gebauten Job nicht an.</summary>
+    [Fact]
+    public async Task A_file_change_that_changes_nothing_does_not_block_a_pin()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        var builtUtc = DateTime.UtcNow;
+        await using (await _packages.BeginFileChangeAsync(package.Id, revokeFirst: false)) { }
+        Assert.False(await _packages.UndoReplaceAsync(package.Id));
+        await using (await _packages.PinAsync([package.Id], builtUtc)) { }
+    }
+
+    /// <summary>Ersetzen wartet auf einen laufenden Dateischreiber: neue Schritte und dessen Dateien mischen sich nicht.</summary>
+    [Fact]
+    public async Task Replace_waits_for_a_running_file_change()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("alt"), null);
+        Task replace;
+        await using (await _packages.BeginFileChangeAsync(package.Id))
+        {
+            replace = _packages.ReplaceAsync(package.Id, new Package { Name = "x", Steps = [new PackageStep { Definition = Command("neu") }] });
+            await Task.Delay(300);
+            Assert.False(replace.IsCompleted);
+        }
+        await replace.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("neu", Assert.Single((await _packages.GetAsync(package.Id))!.Steps).Definition.Name);
     }
 
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>
