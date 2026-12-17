@@ -138,6 +138,71 @@ public sealed class NetworkMapService(IDbContextFactory<InventoryDbContext> dbFa
         }
     }
 
+    /// <summary>
+    /// Router und Firewalls, die vermutlich ein Gerät sind (gleiches Zertifikat, <see cref="DeviceGroups.Suggest"/>), ohne die
+    /// abgelehnten. Gebildet über alle Geräte, damit die Gruppen für jeden gleich zusammenhängen; ein Vorschlag, an dem ein Gerät
+    /// hängt, das der Benutzer nicht sehen darf (auch als Mitglied einer Gruppe), bleibt ihm verborgen, samt dessen Adressen.
+    /// </summary>
+    /// <param name="allowedComputers">Rechner, die der Benutzer sehen darf; null = alle.</param>
+    public async Task<List<GatewaySuggestion>> SuggestionsAsync(IReadOnlySet<int>? allowedComputers = null, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var devices = await db.NetworkDevices.AsNoTracking().ToListAsync(ct);
+        var groups = DeviceGroups.Build(devices, await GatewayGroupsAsync(db, ct));
+        var members = groups.ToDictionary(g => g.Primary, g => g.Members);
+        var byId = devices.ToDictionary(d => d.Id);
+        bool Visible(int id) => byId[id].ComputerId is not { } computer || allowedComputers is null || allowedComputers.Contains(computer);
+        return [.. DeviceGroups.Suggest(devices, groups, await RejectedAsync(db, ct))
+            .Where(s => s.Devices.SelectMany(id => members.GetValueOrDefault(id) ?? [id]).All(Visible))
+            .Select(s => new GatewaySuggestion(s, [.. s.Devices.Select(id => byId[id].Name ?? byId[id].DiscoveredName ?? byId[id].IpAddress)]))];
+    }
+
+    /// <summary>
+    /// Merkt sich einen Vorschlag als "nicht dasselbe Gerät": Er kommt nicht wieder, solange kein weiteres Gerät mit diesem
+    /// Zertifikat hinzukommt.
+    /// </summary>
+    public async Task RejectSuggestionAsync(string fingerprint, IEnumerable<string> addresses, CancellationToken ct = default)
+    {
+        var list = addresses.Select(a => a.Trim()).Where(IpRanges.IsUsable).Distinct().OrderBy(IpRanges.SortKey).ToList();
+        if (list.Count < 2)
+            throw new ArgumentException("At least two addresses are needed.", nameof(addresses));
+        if (string.IsNullOrWhiteSpace(fingerprint))
+            throw new ArgumentException("The certificate fingerprint is missing.", nameof(fingerprint));
+        await GatewayLock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var rejected = await RejectedAsync(db, ct);
+            // Ein früher abgelehnter Teil mit demselben Zertifikat steckt im neuen Vorschlag: der neue genügt.
+            rejected.RemoveAll(r => string.Equals(r.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase) && r.Addresses.All(list.Contains));
+            rejected.Add(new NotSameDevice(fingerprint.Trim(), list));
+            var setting = await db.Settings.FindAsync([SettingKeys.NetworkMapNotSameDevice], ct);
+            var value = JsonSerializer.Serialize(rejected);
+            if (setting is null)
+                db.Settings.Add(new Setting { Key = SettingKeys.NetworkMapNotSameDevice, Value = value });
+            else
+                setting.Value = value;
+            await db.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            GatewayLock.Release();
+        }
+    }
+
+    private static async Task<List<NotSameDevice>> RejectedAsync(InventoryDbContext db, CancellationToken ct)
+    {
+        var stored = await db.Settings.Where(s => s.Key == SettingKeys.NetworkMapNotSameDevice).Select(s => s.Value).FirstOrDefaultAsync(ct);
+        try
+        {
+            return stored is null ? [] : [.. (JsonSerializer.Deserialize<List<NotSameDevice>>(stored) ?? []).Where(r => r is { Fingerprint: not null, Addresses: not null })];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     private static async Task SaveGatewayGroupsAsync(InventoryDbContext db, List<List<string>> groups, CancellationToken ct)
     {
         var setting = await db.Settings.FindAsync([SettingKeys.NetworkMapGatewayGroups], ct);
@@ -215,3 +280,6 @@ public sealed class NetworkMapService(IDbContextFactory<InventoryDbContext> dbFa
 
     private static string[] Split(string? text) => (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }
+
+/// <summary>Ein Vorschlag, Gateways zusammenzuführen, mit den Namen der Geräte (vergeben, gemeldet oder die Adresse).</summary>
+public sealed record GatewaySuggestion(SameDeviceSuggestion Suggestion, IReadOnlyList<string> Names);

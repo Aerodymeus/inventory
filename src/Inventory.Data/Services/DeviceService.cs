@@ -780,6 +780,12 @@ public sealed class DeviceService(IDbContextFactory<InventoryDbContext> dbFactor
         device.HttpServer = o.HttpServer ?? device.HttpServer;
         device.HttpTitle = o.HttpTitle ?? device.HttpTitle;
         device.TlsSubject = o.TlsSubject ?? device.TlsSubject;
+        // Fingerabdruck und Namen gehören zum selben Zertifikat: Ein neues ohne Namen löscht die des alten (sonst bliebe eine alte Wildcard).
+        if (o.TlsFingerprint is not null)
+            (device.TlsFingerprint, device.TlsNames) = (o.TlsFingerprint, o.TlsNames);
+        // Antwortet SNMP, gilt die Engine-ID von jetzt, auch keine: Nach einem Gerätetausch verbände die alte sonst fremde Adressen.
+        if (o.Snmp is { } answered)
+            device.SnmpEngineId = answered.EngineId;
         device.DiscoveredName = o.Snmp?.SysName ?? o.WindowsName ?? o.ReverseName?.Split('.')[0] ?? device.DiscoveredName;
 
         // Antwortet SNMP diesmal nicht (UDP geht verloren, Gerät beschäftigt), bleibt die Einordnung vom letzten Mal.
@@ -942,12 +948,12 @@ public sealed class DeviceService(IDbContextFactory<InventoryDbContext> dbFactor
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // Nur was die Gruppierung braucht, nicht die ganzen Geräte.
         var devices = (await db.NetworkDevices.AsNoTracking()
-                .Select(d => new { d.Id, d.IpAddress, d.MacAddress, d.Name, d.DiscoveredName, d.SerialNumber, d.SnmpResponded, d.InterfaceAddresses, d.DetectedKind, d.KindOverride, d.ComputerId })
+                .Select(d => new { d.Id, d.IpAddress, d.MacAddress, d.Name, d.DiscoveredName, d.SerialNumber, d.SnmpEngineId, d.SnmpResponded, d.InterfaceAddresses, d.DetectedKind, d.KindOverride, d.ComputerId })
                 .ToListAsync(ct))
             .Select(d => new NetworkDevice
             {
                 Id = d.Id, IpAddress = d.IpAddress, MacAddress = d.MacAddress, Name = d.Name, DiscoveredName = d.DiscoveredName, SerialNumber = d.SerialNumber,
-                SnmpResponded = d.SnmpResponded, InterfaceAddresses = d.InterfaceAddresses, DetectedKind = d.DetectedKind, KindOverride = d.KindOverride,
+                SnmpEngineId = d.SnmpEngineId, SnmpResponded = d.SnmpResponded, InterfaceAddresses = d.InterfaceAddresses, DetectedKind = d.DetectedKind, KindOverride = d.KindOverride,
                 ComputerId = d.ComputerId,
             })
             .ToList();

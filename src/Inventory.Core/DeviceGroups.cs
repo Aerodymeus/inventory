@@ -11,9 +11,25 @@ public enum SameDeviceReason
     SerialNumber,
     /// <summary>Beide antworten per SNMP mit demselben Namen.</summary>
     SnmpName,
+    /// <summary>Gleiche snmpEngineID: derselbe SNMP-Agent (RFC 3411: je Agent eindeutig).</summary>
+    SnmpEngineId,
     /// <summary>Von Hand zusammengeführt.</summary>
     Manual,
 }
+
+/// <summary>
+/// Router oder Firewalls, die vermutlich ein Gerät sind, weil ihre Weboberfläche dasselbe Zertifikat zeigt. Nur ein Vorschlag: ein
+/// Wildcard- oder Werkszertifikat kann auf mehreren Geräten liegen.
+/// </summary>
+/// <param name="Fingerprint">SHA-256 des Zertifikats (Hex).</param>
+/// <param name="Subject">Inhaber des Zertifikats, zum Lesen.</param>
+/// <param name="Wildcard">Ein Wildcard-Zertifikat (*.example.com im Inhaber oder im Subject Alternative Name) liegt oft auf vielen Geräten: Vorsicht beim Bestätigen.</param>
+/// <param name="Devices">Je Gerät (oder schon zusammengeführter Gruppe) das Hauptgerät, nach Adresse.</param>
+/// <param name="Addresses">Alle Adressen, die damit eins würden.</param>
+public sealed record SameDeviceSuggestion(string Fingerprint, string? Subject, bool Wildcard, IReadOnlyList<int> Devices, IReadOnlyList<string> Addresses);
+
+/// <summary>Ein als "nicht dasselbe Gerät" abgelehnter Vorschlag: das Zertifikat und die Adressen, die er damals verband.</summary>
+public sealed record NotSameDevice(string Fingerprint, IReadOnlyList<string> Addresses);
 
 /// <summary>Ein Gerät, das unter mehreren Adressen gescannt wurde, z. B. die Firewall mit einer Adresse in jedem VLAN.</summary>
 /// <param name="Primary">Das Gerät, das in den Karten für alle steht (<see cref="DeviceGroups.Ranked"/>).</param>
@@ -28,11 +44,11 @@ public sealed record DeviceGroup(int Primary, IReadOnlyList<int> Members, IReadO
 
 /// <summary>
 /// Fasst gescannte Geräte zusammen, die dasselbe Gerät sind. Gilt für die Subnetz-Karte, die Verkabelung mit Ports und Pfad und die
-/// Geräteseite gleich: Schnittstellentabelle eines Routers, gleiche MAC-Adresse, Seriennummer oder SNMP-Name und die von Hand
+/// Geräteseite gleich: Schnittstellentabelle eines Routers, gleiche MAC-Adresse, Seriennummer, SNMP-Name oder snmpEngineID und die von Hand
 /// zusammengeführten Adressen (Einstellung <see cref="SettingKeys.NetworkMapGatewayGroups"/>).
 /// </summary>
 /// <remarks>
-/// MAC, Seriennummer und SNMP-Name zählen nur bei Geräten, die Netze verbinden (<see cref="IsRouterLike"/>): Switches mit dem
+/// MAC, Seriennummer, SNMP-Name und Engine-ID zählen nur bei Geräten, die Netze verbinden (<see cref="IsRouterLike"/>): Switches mit dem
 /// Werksnamen wären sonst eins. Die eigene Schnittstellentabelle eines Routers und die Hand gelten für jedes Gerät.
 /// </remarks>
 public static class DeviceGroups
@@ -50,11 +66,12 @@ public static class DeviceGroups
 
     /// <summary>
     /// Dasselbe Gerät unter verschiedenen Adressen, wie die zentrale Firewall, die in jedem Netz das Gateway ist: gleiche MAC-Adresse,
-    /// gleiche Seriennummer oder gleicher SNMP-Name. null = kein Beleg.
+    /// gleiche Seriennummer, gleiche snmpEngineID oder gleicher SNMP-Name. null = kein Beleg.
     /// </summary>
     public static SameDeviceReason? SameBox(NetworkDevice a, NetworkDevice b) =>
         a.MacAddress is not null && a.MacAddress == b.MacAddress ? SameDeviceReason.MacAddress
         : !string.IsNullOrWhiteSpace(a.SerialNumber) && string.Equals(a.SerialNumber, b.SerialNumber, StringComparison.OrdinalIgnoreCase) ? SameDeviceReason.SerialNumber
+        : !string.IsNullOrWhiteSpace(a.SnmpEngineId) && string.Equals(a.SnmpEngineId, b.SnmpEngineId, StringComparison.OrdinalIgnoreCase) ? SameDeviceReason.SnmpEngineId
         : a.SnmpResponded && b.SnmpResponded && !string.IsNullOrWhiteSpace(a.DiscoveredName) && string.Equals(a.DiscoveredName, b.DiscoveredName, StringComparison.OrdinalIgnoreCase)
             ? SameDeviceReason.SnmpName
             : null;
@@ -136,6 +153,44 @@ public static class DeviceGroups
         }
         return [.. groups.OrderBy(g => IpRanges.SortKey(byId[g.Primary].IpAddress))];
     }
+
+    /// <summary>
+    /// Vorschläge, welche Router und Firewalls dasselbe Gerät sind, weil ihre Weboberfläche dasselbe Zertifikat zeigt (eine Firewall
+    /// mit einer Adresse je VLAN und ohne SNMP). Nur Vorschläge: ein Wildcard- oder Werkszertifikat kann auf mehreren Geräten liegen.
+    /// Nur Geräte, die Netze verbinden (<see cref="IsRouterLike"/>), wie bei <see cref="SameBox"/>.
+    /// </summary>
+    /// <param name="groups">Die Gruppen aus <see cref="Build"/>: Was schon eins ist, wird nicht mehr vorgeschlagen.</param>
+    /// <param name="rejected">
+    /// Als "nicht dasselbe Gerät" abgelehnt: Ein Vorschlag mit demselben Zertifikat, dessen Adressen ganz darin liegen, kommt nicht
+    /// wieder; ein anderes Zertifikat unter denselben Adressen (Gerät getauscht, Zertifikat erneuert) ist ein neuer Vorschlag.
+    /// </param>
+    public static List<SameDeviceSuggestion> Suggest(IReadOnlyList<NetworkDevice> devices, IReadOnlyList<DeviceGroup> groups, IReadOnlyList<NotSameDevice>? rejected = null)
+    {
+        var groupOf = groups.SelectMany(g => g.Members.Select(m => (Member: m, Group: g))).ToDictionary(x => x.Member, x => x.Group);
+        var byId = devices.ToDictionary(d => d.Id);
+        var result = new List<SameDeviceSuggestion>();
+        foreach (var same in devices.Where(d => IsRouterLike(d) && !string.IsNullOrWhiteSpace(d.TlsFingerprint))
+                     .GroupBy(d => d.TlsFingerprint!, StringComparer.OrdinalIgnoreCase))
+        {
+            // Je Gruppe ein Vertreter: Was schon zusammengeführt ist, zählt als ein Gerät.
+            var units = same.Select(d => groupOf.TryGetValue(d.Id, out var g) ? g.Primary : d.Id).Distinct()
+                .OrderBy(id => IpRanges.SortKey(byId[id].IpAddress)).ToList();
+            if (units.Count < 2)
+                continue;
+            var addresses = units.SelectMany(id => groupOf.TryGetValue(id, out var g) ? g.Addresses : Addresses(byId[id]))
+                .Where(IpRanges.IsUsable).Distinct().OrderBy(IpRanges.SortKey).ToList();
+            if (rejected?.Any(r => string.Equals(r.Fingerprint, same.Key, StringComparison.OrdinalIgnoreCase) && addresses.All(r.Addresses.Contains)) == true)
+                continue;
+            result.Add(new SameDeviceSuggestion(same.Key, same.Select(d => d.TlsSubject).FirstOrDefault(t => t is not null),
+                same.Any(d => IsWildcard(d.TlsSubject, d.TlsNames)), units, addresses));
+        }
+        return [.. result.OrderBy(s => IpRanges.SortKey(s.Addresses[0]))];
+    }
+
+    /// <summary>Ein Wildcard-Name (*.example.com) als CN des Inhabers oder unter den DNS-Namen des Zertifikats.</summary>
+    public static bool IsWildcard(string? subject, string? dnsNames) =>
+        subject?.Contains("CN=*.", StringComparison.OrdinalIgnoreCase) == true
+        || (dnsNames ?? "").Split(',', StringSplitOptions.TrimEntries).Any(n => n.StartsWith("*.", StringComparison.Ordinal));
 
     /// <summary>
     /// Die Gruppe, wie ein Benutzer sie sieht: nur die Geräte, die er sehen darf (das erste steht für alle), und keine Adresse, die
