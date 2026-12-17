@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Inventory.Data.Migrations
 {
     [DbContext(typeof(InventoryDbContext))]
-    [Migration("20261217070552_PackageImport")]
+    [Migration("20261217130000_PackageImport")]
     partial class PackageImport
     {
         /// <inheritdoc />
@@ -2793,6 +2793,27 @@ namespace Inventory.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("NotificationChannels");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.OwnSwitchLayout", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChangedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ChangedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Json")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("OwnSwitchLayouts");
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.Package", b =>
