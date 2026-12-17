@@ -678,6 +678,21 @@ public class PdqImportTests
     public void Duplicate_package_ids_are_rejected() =>
         Assert.Throws<InvalidDataException>(() => Packages("<Package><PackageId>1</PackageId><Name>A</Name></Package><Package><PackageId>1</PackageId><Name>B</Name></Package>"));
 
+    /// <summary>Mit Paket-IDs gilt nur die ID: ein anderes Paket, das inzwischen unter dem Pfad liegt, wird nicht eingebettet.</summary>
+    [Fact]
+    public void With_package_ids_a_missing_target_is_not_matched_by_path()
+    {
+        var items = Packages("""
+            <Package><PackageId>2</PackageId><Name>Neu</Name><Path>Packages\Ziel</Path></Package>
+            <Package><PackageId>3</PackageId><Name>Bundle</Name><Path>Packages\Bundle</Path><PackageDefinition><Steps type="list">
+              <NestedPackageStep><TargetPackageId value="1" /><TargetPackagePath>Packages\Ziel</TargetPackagePath><Title>Ziel</Title><TypeName>NestedPackage</TypeName><IsEnabled value="true" /></NestedPackageStep>
+            </Steps></PackageDefinition></Package>
+            """);
+        var bundle = items.Single(i => i.Package.Name == "Bundle");
+        Assert.Null(Assert.Single(bundle.Nested).Target);
+        Assert.Contains(bundle.Warnings, w => w.Contains("is missing"));
+    }
+
     /// <summary>Eine Sicht unter einem Tabellennamen könnte endlos Zeilen liefern; gelesen werden nur echte Tabellen.</summary>
     [Fact]
     public void Database_reader_rejects_views()

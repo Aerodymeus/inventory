@@ -12191,4 +12191,7 @@
   <data name="{0} was changed after the preview; load the preview again." xml:space="preserve">
     <value>{0} wurde nach der Vorschau geändert; laden Sie die Vorschau neu.</value>
   </data>
+  <data name="Installers are copied only by a server running on Windows; they are started from the share." xml:space="preserve">
+    <value>Installer kopiert nur ein Server unter Windows; sie werden von der Freigabe gestartet.</value>
+  </data>
 </root>

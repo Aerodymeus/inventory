@@ -74,8 +74,8 @@
                                       ? L["Optional: UNC path of the PDQ repository, replacing the one in the database (needed if that is a local path on the PDQ server)."]
                                       : L["UNC path of the PDQ repository; installers are started from there. The computer accounts need read access."])" />
                 }
-                @* Kopieren liest Pfade aus der Datei mit dem Konto des Servers: nur für Administratoren. *@
-                @if (_mayUseCredentials && (_fromServer || (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository)))))
+                @* Kopieren liest Pfade aus der Datei mit dem Konto des Servers: nur für Administratoren, und nur unter Windows sind sie sicher Freigaben. *@
+                @if (OperatingSystem.IsWindows() && _mayUseCredentials && (_fromServer || (_file is not null && (IsDatabase || !string.IsNullOrWhiteSpace(_repository)))))
                 {
                     <MudCheckBox @bind-Value="_copyFiles" Label="@L["Copy installers into the package repository"]" Dense="true" />
                     <MudText Typo="Typo.caption" Class="mt-n2">
@@ -361,8 +361,9 @@
     {
         var byItem = _preview!.Rows.ToDictionary(r => r.Item);
         var pending = new Stack<PdqImportRow>(_preview.Rows.Where(r => r.Selected));
+        // Nur Zeilen, die ihre PDQ-Schritte anlegen: übersprungene und Bibliothekspakete brauchen ihre eingebetteten Pakete nicht.
         while (pending.TryPop(out var row))
-            foreach (var nested in row.Item.Nested)
+            foreach (var nested in row.ImportsPdqSteps ? row.Item.Nested : [])
                 if (nested.Target is { } target && byItem.TryGetValue(target, out var embedded) && !embedded.Selected)
                 {
                     embedded.Selected = true;
@@ -404,6 +405,7 @@
         foreach (var row in _preview!.Rows.Where(r => r.HasConflict))
             // Pakete aus der Bibliothek lassen sich nicht ersetzen, wie in der Auswahl je Zeile.
             row.Action = action == PdqConflict.Replace && row.Existing is not { CatalogId: null } ? PdqConflict.Rename : action ?? row.Action;
+        SelectEmbedded();
     }
 
     private IEnumerable<PdqImportRow> Below(string folder) =>
@@ -455,7 +457,7 @@
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@(row.Item.Package.Steps.Count == 1 ? L["1 step"] : L["{0} steps", row.Item.Package.Steps.Count])</MudText>
                         @if (row.HasConflict && !row.UseCatalog)
                         {
-                            <MudSelect T="PdqConflict" @bind-Value="row.Action" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Style="max-width: 170px" aria-label="@L["Name conflict for {0}", row.Item.Package.Name]">
+                            <MudSelect T="PdqConflict" @bind-Value="row.Action" @bind-Value:after="SelectEmbedded" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Style="max-width: 170px" aria-label="@L["Name conflict for {0}", row.Item.Package.Name]">
                                 <MudSelectItem T="PdqConflict" Value="PdqConflict.Rename">@Label(PdqConflict.Rename)</MudSelectItem>
                                 @if (row.Existing is { CatalogId: null })
                                 {
@@ -466,7 +468,7 @@
                         }
                         @if (row.CatalogMatch is { } match)
                         {
-                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" Color="Color.Primary" Disabled="!_mayUseCredentials" Label="@L["Use \"{0}\" {1} from the package library instead of all PDQ steps", match.Name, match.Version]" />
+                            <MudSwitch T="bool" @bind-Value="row.UseCatalog" @bind-Value:after="SelectEmbedded" Color="Color.Primary" Disabled="!_mayUseCredentials" Label="@L["Use \"{0}\" {1} from the package library instead of all PDQ steps", match.Name, match.Version]" />
                         }
                         else if (row.Item.Library)
                         {

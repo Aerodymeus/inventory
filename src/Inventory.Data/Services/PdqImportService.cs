@@ -23,6 +23,8 @@ public sealed class PdqImportRow
     /// <summary>Gleicher Name wie ein anderes Paket desselben Imports.</summary>
     public bool DuplicateInImport { get; init; }
     public bool HasConflict => Existing is not null || DuplicateInImport;
+    /// <summary>Die Zeile legt ihre PDQ-Schritte an (nicht übersprungen, kein Bibliothekspaket) und braucht dafür ihre eingebetteten Pakete.</summary>
+    public bool ImportsPdqSteps => Selected && !(UseCatalog && CatalogMatch is not null) && !(HasConflict && Action == PdqConflict.Skip);
     public PdqConflict Action { get; set; } = PdqConflict.Rename;
     /// <summary>Passender Eintrag der eigenen Paketbibliothek; wird statt des PDQ-Pakets verwendet, solange <see cref="UseCatalog"/> gilt.</summary>
     public CatalogEntry? CatalogMatch { get; set; }
@@ -55,6 +57,10 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
     {
         List<PdqImportItem> items;
         string? warning = null;
+        // Außerhalb von Windows ist \\proc\sys\… nach dem Umwandeln der Trennzeichen ein Pfad auf dem Server selbst, keine Freigabe.
+        var copyRefused = copyFiles && !OperatingSystem.IsWindows();
+        if (copyRefused)
+            copyFiles = false;
         // Nur eine Freigabe (\\server\share) meint überall dasselbe: ein Laufwerks-, Umgebungs- oder relativer Pfad gälte auf
         // jedem Zielrechner bzw. dem Inventory-Server für dessen eigene Platte, nicht für die des PDQ-Servers.
         string? Usable(string? path)
@@ -117,6 +123,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
         await SuggestCatalogAsync(rows.Where(r => r.Item.Library || embedded.Contains(r.Item)).ToList(), ct);
         if (copyFiles && repository is null)
             warning = string.Join(" ", new[] { warning, L["$(Repository) is unknown; installers are not copied."].Value }.OfType<string>());
+        if (copyRefused)
+            warning = string.Join(" ", new[] { warning, L["Installers are copied only by a server running on Windows; they are started from the share."].Value }.OfType<string>());
         return new PdqPreview(rows, repository, warning);
     }
 
@@ -297,7 +305,7 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
             var fromCatalog = row.UseCatalog && row.CatalogMatch is not null;
             // Was nicht angelegt wird, braucht seine eingebetteten Pakete nicht vorher: erst prüfen, dann absteigen.
             var skip = !row.Selected || (row.HasConflict && row.Action == PdqConflict.Skip && !fromCatalog);
-            if (!skip && !fromCatalog)
+            if (row.ImportsPdqSteps)
                 foreach (var nested in row.Item.Nested)
                     if (nested.Target is { } target && byItem.TryGetValue(target, out var targetRow))
                         await ImportRowAsync(targetRow, path);

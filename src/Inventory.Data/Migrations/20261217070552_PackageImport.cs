@@ -35,8 +35,10 @@ namespace Inventory.Data.Migrations
                 table: "Deployments",
                 type: "INTEGER",
                 nullable: false,
-                // Bestehende Deployments wissen nicht, ob ihr Starter freigeben durfte: vorsichtshalber nur mit Freigabe fortsetzen.
-                defaultValue: true);
+                defaultValue: false);
+            // Wie vorher: ein von Hand gestartetes Deployment läuft weiter wie begonnen (ob sein Starter freigeben durfte, ist
+            // nicht gespeichert). Zeitpläne und genehmigte Anträge verlangten schon immer freigegebene Pakete.
+            migrationBuilder.Sql("UPDATE Deployments SET RequireApproved = 1 WHERE ScheduleId IS NOT NULL OR Id IN (SELECT DeploymentId FROM DeploymentRequests WHERE DeploymentId IS NOT NULL)");
         }
 
         /// <inheritdoc />

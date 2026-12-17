@@ -123,7 +123,8 @@ public static class PdqImporter
             {
                 if (nested.PackageId is { } id && byId.TryGetValue(id, out var target))
                     nested.Target = target;
-                else if (byPath.TryGetValue(nested.Path, out var candidates) && candidates.Count == 1)
+                // Mit Paket-IDs (Datenbank) gilt nur die ID: unter demselben Pfad kann inzwischen ein anderes Paket liegen.
+                else if (byPath.TryGetValue(nested.Path, out var candidates) && candidates.Count == 1 && (byId.Count == 0 || nested.PackageId is null))
                     nested.Target = candidates[0];
                 else
                     item.Warnings.Add(candidates is { Count: > 1 }
