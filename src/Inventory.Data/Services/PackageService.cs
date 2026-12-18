@@ -95,6 +95,27 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     }
 
     /// <summary>
+    /// Legt ein Paket an und meldet unter derselben Sperre seine Dateiänderung an: ein Job sieht es nie halb befüllt
+    /// (<see cref="PinAsync"/> lehnt ab, bis die zurückgegebene Änderung endet).
+    /// </summary>
+    public async Task<(Package Package, FileChange Change)> CreateForFilesAsync(string name, string? version, string? description, CancellationToken ct = default)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            var package = await SaveAsync(null, name, version, description, ct);
+            FilesChanging[package.Id] = 1;
+            // Ohne freien Platz angelegt: der Aufrufer hält den Schreiber bereits, FileChange gibt ihn am Ende frei.
+            var writer = Writers[package.Id] = new SemaphoreSlim(0, 1);
+            return (package, new FileChange(this, package.Id, writer) { Revoke = true });
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+    }
+
+    /// <summary>
     /// Ende der letzten Dateiänderung je Paket; unter <see cref="ApprovalLock"/>. Im Speicher wie <see cref="InUse"/>: ein Job,
     /// der vor einem Neustart gebaut wurde, wird danach ohnehin neu gebaut.
     /// </summary>
@@ -122,7 +143,9 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
                 if (await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && p.ReplacedUtc > builtUtc, ct))
                     throw new PackageBusyException(L["The package was replaced while the deployment was being prepared; start it again."]);
-                else if (requireApproved && await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && (p.ApprovedUtc == null || p.ModifiedUtc > builtUtc), ct))
+                // Auch ohne Freigabe: eine Änderung an Schritten, Erkennung oder Voraussetzungen seit dem Bauen fehlte im Job. Eine
+                // reine Beschreibung trifft es mit, dann baut der nächste Versuch eben neu.
+                else if (await db.Packages.AnyAsync(p => packageIds.Contains(p.Id) && (p.ModifiedUtc > builtUtc || (requireApproved && p.ApprovedUtc == null)), ct))
                     throw new PackageBusyException(L["The package was changed while the deployment was being prepared; start it again."]);
             if (save is not null)
                 await save();

@@ -754,8 +754,8 @@ public sealed class PackageTests : IDisposable
         var builtUtc = DateTime.UtcNow;
         await _packages.SaveStepAsync(package.Id, null, Command("neu"), null);
         await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc, requireApproved: true));
-        // Ohne Strenge wie bisher: nur ein Ersatz seit dem Bauen hält an.
-        await using (await _packages.PinAsync([package.Id], builtUtc)) { }
+        // Ohne Strenge ebenso: der gebaute Job kennt den neuen Schritt nicht.
+        await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], builtUtc));
     }
 
     /// <summary>Eine Dateiänderung, die zwischen Bauen und Festhalten schon fertig wurde, lässt den gebauten Job nicht starten.</summary>
@@ -832,6 +832,34 @@ public sealed class PackageTests : IDisposable
         Assert.Equal(["a", "b"], (await _packages.GetAsync(package.Id))!.Steps.OrderBy(s => s.Order).Select(s => s.Definition.Name));
         await _packages.MoveStepAsync(package.Id, steps[0].Id, 1);
         Assert.Equal(["b", "a"], (await _packages.GetAsync(package.Id))!.Steps.OrderBy(s => s.Order).Select(s => s.Definition.Name));
+    }
+
+    /// <summary>Auch ohne verlangte Freigabe hält ein Job, der vor einer Schrittänderung gebaut wurde, nichts fest: er liefe veraltet.</summary>
+    [Fact]
+    public async Task A_job_built_before_a_step_edit_is_not_pinned()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("a"), null);
+        var builtUtc = DateTime.UtcNow;
+        var built = await _packages.BuildJobAsync(package.Id);
+        await Task.Delay(20);
+        await _packages.SaveStepAsync(package.Id, null, Command("b"), null);
+        await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync(built.PackageIds, builtUtc));
+        await using (await _packages.PinAsync(built.PackageIds, DateTime.UtcNow)) { }
+    }
+
+    /// <summary>Ein neu angelegtes Paket ist bis zum Ende seiner Befüllung gesperrt: kein Job hält es halb fertig fest.</summary>
+    [Fact]
+    public async Task A_package_created_for_files_is_locked_until_filled()
+    {
+        var (package, change) = await _packages.CreateForFilesAsync("Neu", null, null);
+        await using (change)
+        {
+            await _packages.SaveStepAsync(package.Id, null, Command("a"), null);
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.PinAsync([package.Id], DateTime.UtcNow));
+        }
+        await using (await _packages.PinAsync([package.Id], DateTime.UtcNow)) { }
+        await using (await _packages.BeginFileChangeAsync(package.Id)) { }
     }
 
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>

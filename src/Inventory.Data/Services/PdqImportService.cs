@@ -387,11 +387,11 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                         name = unique;
                     }
                 }
-                var newPackage = await packages.SaveAsync(null, name, draft.Version, draft.Description, ct);
+                // Ein halb angelegtes Paket (erste Schritte, Dateien fehlen noch) ist weder freizugeben noch zu verteilen.
+                var (newPackage, filling) = await packages.CreateForFilesAsync(name, draft.Version, draft.Description, ct);
                 ids[row.Item] = newPackage.Id;
                 changed.Add(name);
-                // Ein halb angelegtes Paket (erste Schritte, Dateien fehlen noch) ist nicht freizugeben.
-                await using (await packages.BeginFileChangeAsync(newPackage.Id, ct))
+                await using (filling)
                 {
                     await packages.SetFolderAsync(newPackage.Id, draft.Folder, ct);
                     foreach (var step in draft.Steps)
