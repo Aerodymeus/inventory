@@ -650,6 +650,8 @@
         try
         {
             var files = e.GetMultipleFiles(maximumFileCount: 200);
+            // Eine Sperre für alle Dateien: dazwischen ließe sich sonst ein Deployment mit einem Teil der Dateien starten.
+            await using var change = await PackageService.BeginFileChangeAsync(Id);
             foreach (var (file, index) in files.Select((f, i) => (f, i)))
             {
                 _uploadText = L["Uploading {0} of {1} …", index + 1, files.Count];
@@ -660,8 +662,7 @@
                     continue;
                 }
                 await using var stream = file.OpenReadStream(MaxUploadBytes);
-                await using (await PackageService.BeginFileChangeAsync(Id))
-                    await PackageService.Repository.SaveAsync(Id, Path.GetFileName(file.Name), stream);
+                await PackageService.Repository.SaveAsync(Id, Path.GetFileName(file.Name), stream);
                 await Audit.LogAsync(L["Package file uploaded"], $"{_package!.Name}: {file.Name} ({Display.FileSize(file.Size)})");
             }
         }
