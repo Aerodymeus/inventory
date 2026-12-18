@@ -144,6 +144,7 @@ public sealed class Display(IStringLocalizer<SharedResource> localizer, BrowserT
         Inventory.Core.SameDeviceReason.MacAddress => T("same MAC address"),
         Inventory.Core.SameDeviceReason.SerialNumber => T("same serial number"),
         Inventory.Core.SameDeviceReason.SnmpName => T("same SNMP name"),
+        Inventory.Core.SameDeviceReason.SnmpEngineId => T("same SNMP engine ID"),
         _ => T("by hand"),
     };
 
@@ -742,6 +743,7 @@ public sealed class Display(IStringLocalizer<SharedResource> localizer, BrowserT
         AuditSource.Agent => T("Agent"),
         AuditSource.System => T("Server"),
         AuditSource.Mcp => "MCP",
+        AuditSource.Chat => T("AI chat"),
         _ => "",
     };
 
@@ -807,6 +809,7 @@ public sealed class Display(IStringLocalizer<SharedResource> localizer, BrowserT
         Permissions.NetworkEdit => T("Manage subnets and scan ranges"),
         Permissions.AuditRead => T("Read the audit log"),
         Permissions.LicensesEdit => T("Manage licences"),
+        Permissions.ChatUse => T("Use the AI chat"),
         _ => key,
     };
 
@@ -834,6 +837,7 @@ public sealed class Display(IStringLocalizer<SharedResource> localizer, BrowserT
         Permissions.NetworkEdit => T("Subnets, device scan ranges, relevant networks; delete devices"),
         Permissions.AuditRead => T("Who did what, also on the overview"),
         Permissions.LicensesEdit => T("Software licences, Microsoft licence entitlements, prices and rules"),
+        Permissions.ChatUse => T("The chat in the header; which tools it may use follows the MCP column"),
         _ => "",
     };
 

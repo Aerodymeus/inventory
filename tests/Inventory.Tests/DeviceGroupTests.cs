@@ -1,3 +1,4 @@
+using Inventory.Core.Abstractions;
 using Inventory.Core;
 using Inventory.Core.Model;
 using Inventory.Data.Services;
@@ -211,5 +212,205 @@ public class DeviceGroupTests
         Assert.Equal(["10.0.4.1", "10.0.5.1"], router!.Group.Addresses);
         Assert.False(router.Group.Manual);
         Assert.Null(await service.SameDeviceAsync(ids["10.0.9.9"]));
+    }
+
+    [Fact]
+    public async Task The_device_page_groups_by_the_snmp_engine_id()
+    {
+        using var db = new TestDb();
+        await using (var context = db.CreateDbContext())
+        {
+            context.NetworkDevices.AddRange(
+                new NetworkDevice { IpAddress = "10.0.1.1", DetectedKind = DeviceKind.Firewall, SnmpEngineId = "80000C190438" },
+                new NetworkDevice { IpAddress = "10.0.2.1", DetectedKind = DeviceKind.Firewall, SnmpEngineId = "80000C190438" });
+            await context.SaveChangesAsync();
+        }
+        var service = new DeviceService(db, new SimulatedDeviceProbe(), new ReversingProtector());
+        var ids = (await service.ListAsync()).ToDictionary(d => d.IpAddress, d => d.Id);
+        var same = await service.SameDeviceAsync(ids["10.0.2.1"]);
+        Assert.Equal(["10.0.1.1", "10.0.2.1"], same!.Group.Addresses);
+        Assert.Equal([SameDeviceReason.SnmpEngineId], same.Group.Reasons);
+    }
+
+    /// <summary>Antwortet mit der Beobachtung, die der Test gerade vorgibt.</summary>
+    private sealed class ScriptedProbe : IDeviceProbe
+    {
+        public Func<string, DeviceObservation> Next { get; set; } = ip => new DeviceObservation { IpAddress = ip };
+
+        public Task<DeviceObservation> ProbeAsync(System.Net.IPAddress address, SnmpCredentials snmp, CancellationToken ct = default) =>
+            Task.FromResult(Next(address.ToString()));
+
+        public Task<TraceResult> TraceAsync(System.Net.IPAddress target, CancellationToken ct = default) => Task.FromResult(new TraceResult([], false));
+
+        public IReadOnlyDictionary<string, string> LocalNeighbors() => new Dictionary<string, string>();
+    }
+
+    [Fact]
+    public async Task The_engine_id_is_replaced_when_snmp_answers_and_kept_when_it_does_not()
+    {
+        using var db = new TestDb();
+        var probe = new ScriptedProbe();
+        var service = new DeviceService(db, probe, new ReversingProtector());
+        var range = await service.SaveRangeAsync(null, "Firewall", "192.0.2.1", true, null, null);
+        async Task<string?> ScanAsync(Func<string, DeviceObservation> next)
+        {
+            probe.Next = next;
+            await service.ScanAsync(range.Id);
+            return (await service.ListAsync()).Single().SnmpEngineId;
+        }
+
+        Assert.Equal("80000C190441", await ScanAsync(ip => new() { IpAddress = ip, PingReply = true, Snmp = new() { SysName = "fw", EngineId = "80000C190441" } }));
+        // SNMP antwortet diesmal nicht: die Engine-ID vom letzten Mal bleibt.
+        Assert.Equal("80000C190441", await ScanAsync(ip => new() { IpAddress = ip, PingReply = true }));
+        // SNMP antwortet ohne brauchbare Engine-ID (anderes Gerät, ungültige ID): die alte gilt nicht mehr.
+        Assert.Null(await ScanAsync(ip => new() { IpAddress = ip, PingReply = true, Snmp = new() { SysName = "fw-neu" } }));
+    }
+
+    [Fact]
+    public async Task A_new_certificate_brings_its_own_names()
+    {
+        using var db = new TestDb();
+        var probe = new ScriptedProbe();
+        var service = new DeviceService(db, probe, new ReversingProtector());
+        var range = await service.SaveRangeAsync(null, "Firewall", "192.0.2.1", true, null, null);
+        async Task<(string?, string?)> ScanAsync(Func<string, DeviceObservation> next)
+        {
+            probe.Next = next;
+            await service.ScanAsync(range.Id);
+            var device = (await service.ListAsync()).Single();
+            return (device.TlsFingerprint, device.TlsNames);
+        }
+
+        Assert.Equal(("AA11", "*.example.com"), await ScanAsync(ip => new() { IpAddress = ip, PingReply = true, TlsSubject = "CN=fw", TlsFingerprint = "AA11", TlsNames = "*.example.com" }));
+        // Kein Zertifikat gelesen (Port gerade nicht erreichbar): beides bleibt.
+        Assert.Equal(("AA11", "*.example.com"), await ScanAsync(ip => new() { IpAddress = ip, PingReply = true }));
+        // Ein neues Zertifikat ohne SAN: auch die alten Namen sind weg.
+        Assert.Equal(("BB22", null), await ScanAsync(ip => new() { IpAddress = ip, PingReply = true, TlsSubject = "CN=fw", TlsFingerprint = "BB22" }));
+    }
+
+    [Fact]
+    public void The_same_snmp_engine_id_makes_routers_one_but_not_switches()
+    {
+        var groups = DeviceGroups.Build(
+        [
+            new NetworkDevice { Id = 1, IpAddress = "10.0.1.1", DetectedKind = DeviceKind.Firewall, SnmpEngineId = "80000C190438" },
+            new NetworkDevice { Id = 2, IpAddress = "10.0.2.1", DetectedKind = DeviceKind.Firewall, SnmpEngineId = "80000c190438" },
+            // Geklonte Switches teilen gelegentlich die Engine-ID: Wie MAC und Name zählt sie nur bei Routern.
+            new NetworkDevice { Id = 3, IpAddress = "10.0.3.11", DetectedKind = DeviceKind.Switch, SnmpEngineId = "8000000903" },
+            new NetworkDevice { Id = 4, IpAddress = "10.0.3.12", DetectedKind = DeviceKind.Switch, SnmpEngineId = "8000000903" },
+        ]);
+        var group = Assert.Single(groups);
+        Assert.Equal([1, 2], group.Members.Order());
+        Assert.Equal([SameDeviceReason.SnmpEngineId], group.Reasons);
+    }
+
+    private static NetworkDevice Web(int id, string ip, string? fingerprint, DeviceKind kind = DeviceKind.Router, string? mac = null,
+        string subject = "CN=*.example.com", string? names = null) =>
+        new() { Id = id, IpAddress = ip, DetectedKind = kind, MacAddress = mac, TlsFingerprint = fingerprint, TlsSubject = subject, TlsNames = names };
+
+    [Fact]
+    public void Routers_with_the_same_certificate_are_suggested_not_merged()
+    {
+        List<NetworkDevice> devices =
+        [
+            // Eine Firewall in drei Netzen, ohne SNMP; zwei Adressen sind schon über die VRRP-MAC eins.
+            Web(1, "10.0.7.1", "AA11", mac: "00:00:5E:00:01:F0"),
+            Web(2, "10.0.0.1", "AA11", mac: "00:00:5E:00:01:F0"),
+            Web(3, "10.0.3.254", "aa11", kind: DeviceKind.Firewall),
+            // Dasselbe Wildcard-Zertifikat auf einem Server und einem Drucker: kein Router, kein Vorschlag.
+            Web(4, "10.0.3.20", "AA11", kind: DeviceKind.Linux),
+            Web(5, "10.0.3.30", "AA11", kind: DeviceKind.Printer),
+            // Ein Router mit eigenem Zertifikat.
+            Web(6, "10.0.9.1", "BB22", subject: "CN=router"),
+        ];
+        var groups = DeviceGroups.Build(devices);
+        Assert.Equal([1, 2], groups.Single().Members.Order());
+
+        var suggestion = Assert.Single(DeviceGroups.Suggest(devices, groups));
+        // Die zusammengeführte Gruppe zählt als ein Gerät, vertreten durch ihr Hauptgerät.
+        Assert.Equal(2, suggestion.Devices.Count);
+        Assert.Contains(3, suggestion.Devices);
+        Assert.Equal(["10.0.0.1", "10.0.3.254", "10.0.7.1"], suggestion.Addresses);
+        Assert.Equal("CN=*.example.com", suggestion.Subject);
+        Assert.True(suggestion.Wildcard);
+
+        // Abgelehnt: kommt nicht wieder; ein anderes Zertifikat unter denselben Adressen schon.
+        NotSameDevice[] rejected = [new("aa11", ["10.0.0.1", "10.0.3.254", "10.0.7.1"])];
+        Assert.Empty(DeviceGroups.Suggest(devices, groups, rejected));
+        Assert.Single(DeviceGroups.Suggest(devices, groups, [new("CC33", ["10.0.0.1", "10.0.3.254", "10.0.7.1"])]));
+        // Kommt ein weiteres Gerät mit dem Zertifikat dazu, ist es ein neuer Vorschlag.
+        devices.Add(Web(7, "10.0.8.1", "AA11", kind: DeviceKind.Firewall));
+        var again = Assert.Single(DeviceGroups.Suggest(devices, DeviceGroups.Build(devices), rejected));
+        Assert.Equal(["10.0.0.1", "10.0.3.254", "10.0.7.1", "10.0.8.1"], again.Addresses);
+
+        // Von Hand zusammengeführt: nichts mehr vorzuschlagen.
+        var merged = DeviceGroups.Build(devices, [again.Addresses]);
+        Assert.Empty(DeviceGroups.Suggest(devices, merged));
+    }
+
+    [Fact]
+    public void A_wildcard_only_in_the_alternative_names_is_still_a_wildcard()
+    {
+        List<NetworkDevice> devices =
+        [
+            Web(1, "10.0.1.1", "AA11", subject: "CN=fw.example.com", names: "fw.example.com, *.example.com"),
+            Web(2, "10.0.2.1", "AA11", subject: "CN=fw.example.com", names: "fw.example.com, *.example.com"),
+            Web(3, "10.0.5.1", "BB22", subject: "CN=router.example.com", names: "router.example.com"),
+            Web(4, "10.0.6.1", "BB22", subject: "CN=router.example.com", names: "router.example.com"),
+        ];
+        var suggestions = DeviceGroups.Suggest(devices, DeviceGroups.Build(devices));
+        Assert.Equal([true, false], suggestions.Select(s => s.Wildcard));
+        Assert.True(DeviceGroups.IsWildcard("CN=*.example.com, O=Example", null));
+        Assert.False(DeviceGroups.IsWildcard("CN=fw.example.com", "fw.example.com"));
+    }
+
+    [Fact]
+    public async Task Suggestions_can_be_merged_or_rejected_and_hidden_devices_stay_out()
+    {
+        using var db = new TestDb();
+        await using (var context = db.CreateDbContext())
+        {
+            context.Computers.Add(new Computer { Id = 50, Name = "PC-50" });
+            context.NetworkDevices.AddRange(
+                new NetworkDevice { IpAddress = "10.0.1.1", DetectedKind = DeviceKind.Firewall, TlsFingerprint = "AA11", TlsSubject = "CN=fw", Name = "fw-01" },
+                new NetworkDevice { IpAddress = "10.0.2.1", DetectedKind = DeviceKind.Firewall, TlsFingerprint = "AA11", TlsSubject = "CN=fw" },
+                new NetworkDevice { IpAddress = "10.0.5.1", DetectedKind = DeviceKind.Router, TlsFingerprint = "CC33", DiscoveredName = "r1" },
+                new NetworkDevice { IpAddress = "10.0.6.1", DetectedKind = DeviceKind.Router, TlsFingerprint = "CC33", ComputerId = 50 });
+            await context.SaveChangesAsync();
+        }
+        var service = new NetworkMapService(db);
+        var all = await service.SuggestionsAsync();
+        Assert.Equal(2, all.Count);
+        Assert.Equal(["fw-01", "10.0.2.1"], all[0].Names);
+        Assert.False(all[0].Suggestion.Wildcard);
+        // Wer den Rechner nicht sehen darf, sieht auch den Vorschlag mit seinem Gerät nicht.
+        Assert.Single(await service.SuggestionsAsync(new HashSet<int>()));
+
+        await service.MergeGatewaysAsync(all[0].Suggestion.Addresses);
+        await service.RejectSuggestionAsync(all[1].Suggestion.Fingerprint, all[1].Suggestion.Addresses);
+        Assert.Empty(await service.SuggestionsAsync());
+        Assert.Equal([["10.0.1.1", "10.0.2.1"]], await service.ListGatewayGroupsAsync());
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RejectSuggestionAsync("CC33", ["10.0.1.1"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RejectSuggestionAsync(" ", ["10.0.5.1", "10.0.6.1"]));
+    }
+
+    [Fact]
+    public async Task A_suggestion_with_a_hidden_member_of_a_merged_group_stays_hidden()
+    {
+        using var db = new TestDb();
+        await using (var context = db.CreateDbContext())
+        {
+            context.Computers.Add(new Computer { Id = 50, Name = "PC-50" });
+            context.NetworkDevices.AddRange(
+                new NetworkDevice { IpAddress = "10.0.1.1", DetectedKind = DeviceKind.Firewall, TlsFingerprint = "AA11" },
+                new NetworkDevice { IpAddress = "10.0.2.1", DetectedKind = DeviceKind.Firewall, TlsFingerprint = "AA11" },
+                // Von Hand mit 10.0.2.1 zusammengeführt, gehört aber zu einem Rechner, den der Benutzer nicht sehen darf.
+                new NetworkDevice { IpAddress = "10.0.3.1", DetectedKind = DeviceKind.Router, ComputerId = 50 });
+            await context.SaveChangesAsync();
+        }
+        var service = new NetworkMapService(db);
+        await service.MergeGatewaysAsync(["10.0.2.1", "10.0.3.1"]);
+        Assert.Equal(["10.0.1.1", "10.0.2.1", "10.0.3.1"], Assert.Single(await service.SuggestionsAsync()).Suggestion.Addresses);
+        Assert.Empty(await service.SuggestionsAsync(new HashSet<int>()));
     }
 }

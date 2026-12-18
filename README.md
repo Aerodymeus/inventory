@@ -279,7 +279,8 @@ SNMP).
 Subnets, routers, network devices and computers as an interactive diagram, derived from what is already known: the
 address and mask of every computer's network adapters, the interfaces routers report over SNMP (`ipAddrTable`), the
 CIDR ranges of the device scan and the default gateways of the computers. The device scan of all ranges also checks
-these gateways; gateways that turn out to be the same box (shared interfaces, MAC address, serial number or SNMP name)
+these gateways; gateways that turn out to be the same box (shared interfaces, MAC address, serial number, SNMP name or
+SNMP engine ID)
 become one node, typically the central firewall in the middle with the subnets around it. Switches, routers, access
 points and phones that report each other over LLDP are connected by a dashed line; hovering shows the ports of both
 ends. The scan also traces the
@@ -297,7 +298,12 @@ check stay inside these networks. A gateway that serves several subnets is simpl
 Gateways that belong to one device but show none of the signs above (such as the VLAN interfaces of a firewall that
 does not answer SNMP and uses a different MAC address per VLAN) can be merged under "Merge gateways" (in every view of
 the map and on the page of the device); the merge is kept until it is separated again there, and both appear in the
-audit log. A device scanned under several addresses is one device everywhere, not only in the subnets: the cabling,
+audit log. Routers and firewalls whose web interface shows the same TLS certificate are only suggested there (the button
+shows how many): a wildcard or factory certificate can sit on several devices, so they become one device only after
+"Merge", and "Not the same device" hides the suggestion until another device with that certificate turns up. The scan
+also reads the certificate of the WatchGuard management port 4117 and of the Sophos admin port 4444, and tries TLS on an
+HTTP port that rejects plain HTTP (such as 8080 on a WatchGuard Firebox). A WatchGuard is recognised by its
+sysObjectID or, without SNMP, by the open port 4117, also at its virtual (VRRP) addresses. A device scanned under several addresses is one device everywhere, not only in the subnets: the cabling,
 the switch ports and the path show one node with all its addresses (the path search finds it under each of them), and
 the device page lists the other addresses with the evidence. The diagram uses [Cytoscape.js](https://js.cytoscape.org/) (MIT licence), which
 ships with the server.
@@ -1684,6 +1690,41 @@ claude mcp add --transport http inventory https://<server>/mcp --header "Authori
 
 The settings page shows the address of the own server and the entry for VS Code (`.vscode/mcp.json`). Other clients take
 the same URL and header in their own configuration format.
+
+### AI chat (own AI endpoint)
+
+Without Claude or another MCP client, Inventory can show a chat of its own: a button in the header opens a panel on the
+right that stays open while you move between pages. It talks to an AI endpoint you choose and uses the same tools as
+the [MCP server](#ai-assistants-mcp), so it answers "which computers are missing updates" or "start a device scan" just
+like an external assistant.
+
+The chat is off and invisible – no button, no settings area, no permission – until it is switched on in
+`appsettings.json`:
+
+```json
+"Inventory": { "Chat": { "Enabled": true } }
+```
+
+After a restart an administrator enters the endpoint under *Settings → AI chat*: any endpoint with the OpenAI chat
+completions interface and function calling (OpenAI, Azure OpenAI v1, Ollama, LM Studio, vLLM, LiteLLM, OpenRouter,
+Mistral and others), the model and, if needed, the API key (stored encrypted). *Test* checks that the model calls tools.
+
+- **Data leaves the server.** Questions and everything the tools return for them (computer names, users, IP addresses,
+  software) go to the endpoint. Choose one your organisation allows for this data, ideally one in your own network.
+- **Same rights as the user.** The chat acts as the signed-in user: role, operator area and the *MCP* column on
+  *Permissions* decide which tools it gets. Who may open it at all is the permission *Use the AI chat* (default: viewers).
+  The switch for external MCP clients does not need to be on.
+- **Actions only after confirmation.** Tools that only read run directly; everything that changes something (scans,
+  wake-up, deployments, reservations, plugin actions) shows a card with the tool and its arguments and runs only after
+  *Run*. Every tool call is in the audit log with the user and the source *AI chat*.
+- **Conversations per user.** Each user sees only their own conversations; conversations without a new message are
+  removed after the retention time (default 90 days, 0 keeps them). Without sign-in nothing is stored: a conversation
+  ends when the page is reloaded.
+
+The chat reaches the tools through the server's own `/mcp` address. If the address the server listens on does not work
+for that (e.g. behind a special binding), enter the full URL under *Address of the own MCP server*. It must be an
+endpoint this server listens on (scheme, address and port, path `/mcp`): the chat sends the user's token nowhere else,
+not to another service on the same machine either, and uses no proxy for it.
 
 ### Plugins
 

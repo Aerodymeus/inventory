@@ -13,7 +13,8 @@ public sealed record HelpTopic(string Title, string Intro, IReadOnlyList<string>
 /// <summary>Hilfetexte je Seite, ausgewählt über den Pfad der aktuellen Adresse.</summary>
 public static class HelpTopics
 {
-    public static HelpTopic For(string relativePath, IStringLocalizer<SharedResource> L)
+    /// <param name="chatEnabled">Ohne den Schalter für den KI-Chat gibt es auch keine Hilfe dazu.</param>
+    public static HelpTopic For(string relativePath, IStringLocalizer<SharedResource> L, bool chatEnabled = false)
     {
         var parts = relativePath.Split('?', '#')[0].Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         var page = parts.Length > 0 ? parts[0].ToLowerInvariant() : "";
@@ -54,7 +55,7 @@ public static class HelpTopics
                 L["\"Switch ports\" shows every port of a switch, colored by what is connected; click a port for its neighbor, link state and the addresses learned there."],
                 L["\"Path\" finds where a computer, device, VM or MAC address is connected and the way up to the gateway, with the evidence for each step."],
                 L["Subnets come from the address and mask of each computer's network adapters, the interfaces of routers (SNMP) and the CIDR ranges of the device scan."],
-                L["Gateways that belong to the same router or firewall (same interfaces, MAC address, serial number or SNMP name) are one device in every view; \"Merge gateways\" joins them by hand. The device scan of all ranges also checks the computers' default gateways."],
+                L["Gateways that belong to the same router or firewall (same interfaces, MAC address, serial number, SNMP name or SNMP engine ID) are one device in every view; \"Merge gateways\" joins them by hand and suggests gateways with the same TLS certificate. The device scan of all ranges also checks the computers' default gateways."],
                 L["The device scan traces the path from the server into every subnet; the hops connect routers with each other and show where the server sits."],
                 L["\"Subnets\" starts with subnets and routers only; click a subnet to show its devices and computers, and a computer group to show the single computers."],
                 L["Search, the subnet selection and the type chips narrow the view; \"Save as PNG\" exports the current diagram."],
@@ -176,6 +177,13 @@ public static class HelpTopics
             [
                 L["Filter by user, action, period and text; the CSV export takes the filter along."],
             ], L["audit-trail"]),
+            ("settings", true) when chatEnabled && parts[1].Equals("ai-chat", StringComparison.OrdinalIgnoreCase) => new(L["AI chat"],
+                L["A chat in the header that answers with the tools of the MCP server, through an AI endpoint of your choice."],
+            [
+                L["Questions and tool results go to the endpoint: choose one your organisation allows for this data."],
+                L["The chat acts as the signed-in user: role, operator area and the MCP column on the Permissions page decide which tools it gets."],
+                L["Actions that change something wait for a confirmation in the chat and appear in the audit log with the source AI chat."],
+            ], L["ai-chat-own-ai-endpoint"]),
             ("settings", _) => new(L["Settings"], L["Server-wide options: transport, Active Directory, agents, maintenance window, updates and backup."],
             [
                 L["Active Directory imports computers regularly; agents connect computers the server cannot reach."],

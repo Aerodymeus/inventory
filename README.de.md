@@ -291,8 +291,8 @@ genannten Ports, UDP 161 für SNMP).
 Subnetze, Router, Netzwerkgeräte und Rechner als interaktives Diagramm, abgeleitet aus dem, was ohnehin bekannt ist:
 Adresse und Maske der Netzwerkadapter jedes Rechners, die Schnittstellen, die Router per SNMP melden (`ipAddrTable`),
 die CIDR-Bereiche des Gerätescans und die Standard-Gateways der Rechner. Der Gerätescan aller Bereiche prüft auch diese
-Gateways; stellen sie sich als dasselbe Gerät heraus (gemeinsame Schnittstellen, MAC-Adresse, Seriennummer oder
-SNMP-Name), werden sie ein Knoten – typischerweise die zentrale Firewall in der Mitte, die Subnetze darum. Switches,
+Gateways; stellen sie sich als dasselbe Gerät heraus (gemeinsame Schnittstellen, MAC-Adresse, Seriennummer, SNMP-Name
+oder SNMP-Engine-ID), werden sie ein Knoten – typischerweise die zentrale Firewall in der Mitte, die Subnetze darum. Switches,
 Router, Access Points und Telefone, die sich per LLDP gegenseitig melden, verbindet eine gestrichelte Linie; beim
 Darüberfahren stehen die Ports beider Enden daran. Außerdem verfolgt der
 Scan den Weg vom Server zu je einem Ziel in jedem Subnetz (ICMP mit steigender TTL, wie `tracert`): aufeinanderfolgende
@@ -309,7 +309,13 @@ zählen gesammelt unter „Heim- und Fremdnetze“, und Traceroute und Gateway-P
 Gateways, die zu einem Gerät gehören, aber keines der genannten Merkmale zeigen (etwa die VLAN-Schnittstellen einer
 Firewall, die kein SNMP beantwortet und je VLAN eine andere MAC-Adresse nutzt), lassen sich unter „Gateways
 zusammenführen“ vereinen (in jeder Ansicht der Karte und auf der Seite des Geräts); das gilt, bis sie dort wieder
-getrennt werden, und beides steht im Audit-Protokoll. Ein Gerät, das unter mehreren Adressen gescannt wurde, ist überall
+getrennt werden, und beides steht im Audit-Protokoll. Router und Firewalls, deren Weboberfläche dasselbe TLS-Zertifikat
+zeigt, schlägt Inventory dort nur vor (der Knopf zeigt, wie viele): Ein Wildcard- oder Werkszertifikat kann auf mehreren
+Geräten liegen, deshalb werden sie erst mit „Zusammenführen“ ein Gerät, und „Nicht dasselbe Gerät“ blendet den Vorschlag
+aus, bis ein weiteres Gerät mit diesem Zertifikat dazukommt. Der Scan liest auch das Zertifikat des WatchGuard-
+Verwaltungsports 4117 und des Sophos-Admin-Ports 4444 und versucht TLS auf einem HTTP-Port, der unverschlüsseltes HTTP
+abweist (etwa 8080 einer WatchGuard Firebox). Eine WatchGuard erkennt Inventory an ihrer sysObjectID oder, ohne SNMP, am
+offenen Port 4117, auch unter ihren virtuellen (VRRP-)Adressen. Ein Gerät, das unter mehreren Adressen gescannt wurde, ist überall
 ein Gerät, nicht nur in den Subnetzen: Verkabelung, Switch-Ports und Pfad zeigen einen Knoten mit allen seinen Adressen
 (die Pfadsuche findet ihn unter jeder davon), und die Geräteseite nennt die anderen Adressen mit den Belegen.
 Das Diagramm nutzt [Cytoscape.js](https://js.cytoscape.org/) (MIT-Lizenz), das mit dem Server ausgeliefert wird.
@@ -1760,6 +1766,44 @@ claude mcp add --transport http inventory https://<server>/mcp --header "Authori
 
 Die Einstellungsseite zeigt die Adresse des eigenen Servers und den Eintrag für VS Code (`.vscode/mcp.json`). Andere
 Clients nehmen dieselbe Adresse und denselben Header in ihrem eigenen Konfigurationsformat.
+
+### KI-Chat (eigener KI-Endpunkt)
+
+Ohne Claude oder einen anderen MCP-Client kann Inventory einen eigenen Chat anzeigen: Ein Knopf in der Kopfleiste öffnet
+rechts eine Leiste, die beim Wechsel zwischen Seiten offen bleibt. Sie spricht mit einem KI-Endpunkt Ihrer Wahl und
+nutzt dieselben Werkzeuge wie der [MCP-Server](#ki-assistenten-mcp), beantwortet also „welchen Rechnern fehlen Updates“
+oder „starte einen Gerätescan“ wie ein externer Assistent.
+
+Der Chat ist aus und unsichtbar – kein Knopf, kein Einstellungsbereich, keine Berechtigung –, bis er in der
+`appsettings.json` eingeschaltet wird:
+
+```json
+"Inventory": { "Chat": { "Enabled": true } }
+```
+
+Nach einem Neustart trägt ein Administrator unter *Einstellungen → KI-Chat* den Endpunkt ein: jeder Endpunkt mit der
+Chat-Completions-Schnittstelle von OpenAI und Function Calling (OpenAI, Azure OpenAI v1, Ollama, LM Studio, vLLM,
+LiteLLM, OpenRouter, Mistral und andere), dazu das Modell und bei Bedarf den API-Schlüssel (verschlüsselt gespeichert).
+*Testen* prüft, ob das Modell Werkzeuge aufruft.
+
+- **Daten verlassen den Server.** Fragen und alles, was die Werkzeuge dazu liefern (Rechnernamen, Benutzer,
+  IP-Adressen, Software), gehen an den Endpunkt. Wählen Sie einen, den Ihre Organisation für diese Daten freigegeben
+  hat, am besten einen im eigenen Netz.
+- **Dieselben Rechte wie der Benutzer.** Der Chat handelt als der angemeldete Benutzer: Rolle, Operator-Bereich und die
+  Spalte *MCP* unter *Berechtigungen* bestimmen, welche Werkzeuge er bekommt. Wer ihn überhaupt öffnen darf, regelt die
+  Berechtigung *KI-Chat nutzen* (Vorgabe: Betrachter). Der Schalter für externe MCP-Clients muss dafür nicht an sein.
+- **Aktionen erst nach Bestätigung.** Werkzeuge, die nur lesen, laufen direkt; alles, was etwas ändert (Scans, Wecken,
+  Verteilungen, Reservierungen, Plugin-Aktionen), zeigt eine Karte mit Werkzeug und Argumenten und läuft erst nach
+  *Ausführen*. Jeder Werkzeugaufruf steht im Protokoll, mit dem Benutzer und der Quelle *KI-Chat*.
+- **Unterhaltungen pro Benutzer.** Jeder sieht nur seine eigenen Unterhaltungen; Unterhaltungen ohne neue Nachricht
+  werden nach der Aufbewahrungszeit entfernt (Vorgabe 90 Tage, 0 behält sie). Ohne Anmeldung wird nichts gespeichert:
+  Eine Unterhaltung endet, wenn die Seite neu geladen wird.
+
+Der Chat erreicht die Werkzeuge über die eigene `/mcp`-Adresse des Servers. Klappt das mit der Adresse, auf der der
+Server lauscht, nicht (etwa bei einer besonderen Bindung), tragen Sie unter *Adresse des eigenen MCP-Servers* die
+vollständige URL ein. Sie muss ein Endpunkt sein, auf dem dieser Server lauscht (Schema, Adresse und Port, Pfad `/mcp`):
+Der Chat schickt das Token des Benutzers nirgendwo anders hin, auch nicht an einen anderen Dienst auf demselben Rechner,
+und nimmt dafür keinen Proxy.
 
 ### Plugins
 

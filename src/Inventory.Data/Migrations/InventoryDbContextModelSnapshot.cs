@@ -263,6 +263,69 @@ namespace Inventory.Data.Migrations
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.ChatConversation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedUtc");
+
+                    b.HasIndex("Owner", "UpdatedUtc");
+
+                    b.ToTable("ChatConversations");
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.ChatConversationMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ConversationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Seq")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId", "Seq")
+                        .IsUnique();
+
+                    b.ToTable("ChatConversationMessages");
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.Collection", b =>
                 {
                     b.Property<int>("Id")
@@ -2608,6 +2671,9 @@ namespace Inventory.Data.Migrations
                     b.Property<int?>("SerialNumberSource")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("SnmpEngineId")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("SnmpResponded")
                         .HasColumnType("INTEGER");
 
@@ -2633,6 +2699,12 @@ namespace Inventory.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SysObjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TlsFingerprint")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TlsNames")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("TlsSubject")
@@ -3368,6 +3440,15 @@ namespace Inventory.Data.Migrations
                     b.Navigation("Collection");
                 });
 
+            modelBuilder.Entity("Inventory.Core.Model.ChatConversationMessage", b =>
+                {
+                    b.HasOne("Inventory.Core.Model.ChatConversation", null)
+                        .WithMany("Messages")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Inventory.Core.Model.Collection", b =>
                 {
                     b.HasOne("Inventory.Core.Model.Collection", null)
@@ -3922,6 +4003,11 @@ namespace Inventory.Data.Migrations
                         .HasForeignKey("NetworkDeviceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Core.Model.ChatConversation", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("Inventory.Core.Model.Computer", b =>
