@@ -263,12 +263,16 @@ public sealed class DeploymentService(IDbContextFactory<InventoryDbContext> dbFa
         var packageId = deployment.PackageId ?? throw new InvalidOperationException(L["The package was deleted"]);
         var builtUtc = DateTime.UtcNow;
         var built = await BuildAsync(packageId, deployment.ScanAfter, ct);
+        // Eine laufende Änderung (z. B. ein Bibliotheks-Update) hebt die Freigabe nur vorübergehend auf: warten, nicht scheitern.
+        await packages.ThrowIfFilesChangingAsync(built.PackageIds, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var changed = await db.Packages.AsNoTracking()
             .Where(p => built.PackageIds.Contains(p.Id) && p.ApprovedUtc == null && (deployment.RequireApproved || p.ReplacedUtc > deployment.CreatedUtc))
-            .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => p.Name).FirstOrDefaultAsync(ct);
+            .OrderBy(p => p.Id == packageId ? 0 : 1).Select(p => new { p.Name, Replaced = p.ReplacedUtc > deployment.CreatedUtc }).FirstOrDefaultAsync(ct);
         if (changed is not null)
-            throw new InvalidOperationException(L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed]);
+            throw new InvalidOperationException(changed.Replaced
+                ? L["The package \"{0}\" was changed after the deployment started and is not approved again.", changed.Name]
+                : L["The package \"{0}\" is not approved; this deployment only delivers approved packages.", changed.Name]);
         // Festhalten bis zum Ende des Laufs; ein Ersatz seit dem Bauen lässt es scheitern, dann baut der nächste Takt neu.
         return (built, await packages.PinAsync(built.PackageIds, builtUtc, ct: ct, requireApproved: deployment.RequireApproved));
     }

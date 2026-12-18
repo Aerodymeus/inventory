@@ -304,20 +304,20 @@ public sealed class CatalogService(IDbContextFactory<InventoryDbContext> dbFacto
                 // Freigegeben wird genau dieser Stand: am Ende nicht noch einmal aufheben, sondern die Änderungszeit merken.
                 change.Revoke = false;
                 updatedUtc = (await packages.GetAsync(packageId, ct))!.ModifiedUtc;
-            }
 
-            // Die Schritte haben sich geändert, die Freigabe ist damit erloschen. Ein Administrator, der selbst aktualisiert,
-            // gibt die neue Version damit frei; unbeaufsichtigt entscheidet die Einstellung. Hat inzwischen jemand anderes
-            // Dateien geändert, bleibt das Paket ungeprüft, statt diese Änderung mit freizugeben.
-            if (package.IsApproved && (!automatic || await AutoApproveAsync(ct)))
-            {
-                try
+                // Die Schritte haben sich geändert, die Freigabe ist damit erloschen. Ein Administrator, der selbst aktualisiert,
+                // gibt die neue Version damit frei; unbeaufsichtigt entscheidet die Einstellung. Noch unter der Sperre, damit eine
+                // Fortsetzung, die Freigabe verlangt, das Paket nie ungeprüft und unbesetzt sieht. Wartet schon ein anderer
+                // Schreiber, bleibt das Paket ungeprüft, statt dessen Änderung mit freizugeben.
+                if (package.IsApproved && (!automatic || await AutoApproveAsync(ct)))
                 {
-                    await packages.ApproveIfUnchangedAsync(packageId, automatic ? package.ApprovedBy ?? user.User : user.User, updatedUtc, ct);
-                }
-                catch (InvalidOperationException)
-                {
-                    // Ein anderer Schreiber wartet schon auf das Paket: seine Dateien kämen ungesehen mit, also keine Freigabe.
+                    try
+                    {
+                        await change.ApproveIfUnchangedAsync(automatic ? package.ApprovedBy ?? user.User : user.User, updatedUtc, ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
                 }
             }
             await audit.LogAsync(user, L["Package updated from library"], $"{package.Name}: {previous} → {entry.Version}", ct);

@@ -136,6 +136,42 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         }
     }
 
+    /// <exception cref="PackageBusyException">Dateien eines der Pakete werden gerade geändert: später erneut.</exception>
+    public async Task ThrowIfFilesChangingAsync(IReadOnlyCollection<int> packageIds, CancellationToken ct = default)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            if (packageIds.Any(FilesChanging.ContainsKey))
+                throw new PackageBusyException(L["Files of this package are being changed; start the deployment afterwards."]);
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Ändert, was ein Job ausführt (Schritte, Erkennung, Voraussetzungen), nur, solange kein laufender Job das Paket festhält:
+    /// eine Fortsetzung nach Neustart baut den Job neu und setzt beim gemerkten Schritt fort, der dann ein anderer wäre.
+    /// Unter <see cref="ApprovalLock"/>, damit kein <see cref="PinAsync"/> zwischen Prüfen und Ändern fällt.
+    /// </summary>
+    /// <exception cref="PackageBusyException">Ein laufender Job hält das Paket fest.</exception>
+    private async Task UnlessInUseAsync(int id, Func<Task> change, CancellationToken ct)
+    {
+        await ApprovalLock.WaitAsync(ct);
+        try
+        {
+            if (InUse.ContainsKey(id))
+                throw new PackageBusyException(L["The package is being deployed right now; change it when the running deployments are done."]);
+            await change();
+        }
+        finally
+        {
+            ApprovalLock.Release();
+        }
+    }
+
     private async Task UnpinAsync(IReadOnlyCollection<int> packageIds)
     {
         await ApprovalLock.WaitAsync();
@@ -203,6 +239,14 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         /// </summary>
         public bool Changed { get; set; }
 
+        /// <summary>
+        /// Gibt den eben geschriebenen Stand frei, solange diese Änderung die Sperre noch hält: sonst wäre das Paket zwischen
+        /// Ende der Änderung und Freigabe ungeprüft, und eine Fortsetzung, die Freigabe verlangt, scheiterte endgültig.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Ein weiterer Schreiber wartet auf das Paket.</exception>
+        public Task<bool> ApproveIfUnchangedAsync(string user, DateTime reviewedModifiedUtc, CancellationToken ct = default) =>
+            _service.ApproveLockedAsync(_id, () => _service.ApproveIfUnchangedCoreAsync(_id, user, reviewedModifiedUtc, ct), ct, ownWriters: 1);
+
         public async ValueTask DisposeAsync()
         {
             try
@@ -218,13 +262,14 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         }
     }
 
-    /// <summary>Gibt unter <see cref="ApprovalLock"/> frei, außer während Dateien des Pakets geschrieben werden.</summary>
-    private async Task<T> ApproveLockedAsync<T>(int id, Func<Task<T>> approve, CancellationToken ct)
+    /// <summary>Gibt unter <see cref="ApprovalLock"/> frei, außer während (weitere) Dateien des Pakets geschrieben werden.</summary>
+    /// <param name="ownWriters">Schreiber, die der Aufrufer selbst hält (<see cref="FileChange.ApproveIfUnchangedAsync"/>).</param>
+    private async Task<T> ApproveLockedAsync<T>(int id, Func<Task<T>> approve, CancellationToken ct, int ownWriters = 0)
     {
         await ApprovalLock.WaitAsync(ct);
         try
         {
-            if (FilesChanging.ContainsKey(id))
+            if (FilesChanging.GetValueOrDefault(id) > ownWriters)
                 throw new InvalidOperationException(L["Files of this package are being copied; approve it afterwards."]);
             return await approve();
         }
@@ -286,7 +331,7 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         await GraphLock.WaitAsync(ct);
         try
         {
-            await SetDependenciesCoreAsync(packageId, requiredPackageIds, ct);
+            await UnlessInUseAsync(packageId, () => SetDependenciesCoreAsync(packageId, requiredPackageIds, ct), ct);
         }
         finally
         {
@@ -531,7 +576,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     }
 
     /// <summary>Legt fest, woran ein bereits installiertes Paket erkannt wird; eine leere Erkennung schaltet sie ab.</summary>
-    public async Task SaveDetectionAsync(int id, StepConditions? detection, bool verifyAfterInstall, CancellationToken ct = default)
+    public Task SaveDetectionAsync(int id, StepConditions? detection, bool verifyAfterInstall, CancellationToken ct = default) =>
+        UnlessInUseAsync(id, () => SaveDetectionCoreAsync(id, detection, verifyAfterInstall, ct), ct);
+
+    private async Task SaveDetectionCoreAsync(int id, StepConditions? detection, bool verifyAfterInstall, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var package = await db.Packages.FindAsync([id], ct) ?? throw new KeyNotFoundException(L["Package {0} not found", id]);
@@ -710,13 +758,13 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
         // Nur ein eingebettetes Paket verändert das Geflecht; gewöhnliche Schritte warten nicht.
         if (nestedPackageId is null)
         {
-            await SaveStepCoreAsync(packageId, stepId, definition, null, ct);
+            await UnlessInUseAsync(packageId, () => SaveStepCoreAsync(packageId, stepId, definition, null, ct), ct);
             return;
         }
         await GraphLock.WaitAsync(ct);
         try
         {
-            await SaveStepCoreAsync(packageId, stepId, definition, nestedPackageId, ct);
+            await UnlessInUseAsync(packageId, () => SaveStepCoreAsync(packageId, stepId, definition, nestedPackageId, ct), ct);
         }
         finally
         {
@@ -767,7 +815,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     /// <summary>Schritte, die der Runner als ein angemeldetes Konto startet; die übrigen laufen immer als Lokales System.</summary>
     public static bool SupportsCredentialsUser(StepType type) => type is StepType.Command or StepType.PowerShell or StepType.Install;
 
-    public async Task DeleteStepAsync(int packageId, int stepId, CancellationToken ct = default)
+    public Task DeleteStepAsync(int packageId, int stepId, CancellationToken ct = default) =>
+        UnlessInUseAsync(packageId, () => DeleteStepCoreAsync(packageId, stepId, ct), ct);
+
+    private async Task DeleteStepCoreAsync(int packageId, int stepId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.PackageSteps.Where(s => s.Id == stepId && s.PackageId == packageId).ExecuteDeleteAsync(ct);
@@ -776,7 +827,10 @@ public sealed class PackageService(IDbContextFactory<InventoryDbContext> dbFacto
     }
 
     /// <summary>Verschiebt einen Schritt um eine Position nach oben (-1) oder unten (+1).</summary>
-    public async Task MoveStepAsync(int packageId, int stepId, int direction, CancellationToken ct = default)
+    public Task MoveStepAsync(int packageId, int stepId, int direction, CancellationToken ct = default) =>
+        UnlessInUseAsync(packageId, () => MoveStepCoreAsync(packageId, stepId, direction, ct), ct);
+
+    private async Task MoveStepCoreAsync(int packageId, int stepId, int direction, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var steps = await db.PackageSteps.Where(s => s.PackageId == packageId).OrderBy(s => s.Order).ToListAsync(ct);

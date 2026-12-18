@@ -11852,6 +11852,9 @@
   <data name="&quot;{0}&quot;: registry value &quot;{1}&quot; is not compared, only the key is checked." xml:space="preserve">
     <value>„{0}“: Registry-Wert „{1}“ wird nicht verglichen, nur der Schlüssel geprüft.</value>
   </data>
+  <data name="&quot;{0}&quot;: registry condition mode &quot;{1}&quot; is unknown and dropped." xml:space="preserve">
+    <value>„{0}“: Registry-Bedingung mit unbekanntem Modus „{1}“ entfällt.</value>
+  </data>
   <data name="&quot;{0}&quot;: registry condition checks the 64-bit view instead of WOW6432Node." xml:space="preserve">
     <value>„{0}“: Registry-Bedingung prüft die 64-Bit-Ansicht statt WOW6432Node.</value>
   </data>
@@ -12142,6 +12145,12 @@
   </data>
   <data name="The repository path is too long." xml:space="preserve">
     <value>Der Pfad des Repositorys ist zu lang.</value>
+  </data>
+  <data name="The import stopped with an error: {0}. Packages imported before it are not approved yet." xml:space="preserve">
+    <value>Der Import brach mit einem Fehler ab: {0}. Vorher importierte Pakete sind noch nicht freigegeben.</value>
+  </data>
+  <data name="The package &quot;{0}&quot; is not approved; this deployment only delivers approved packages." xml:space="preserve">
+    <value>Das Paket „{0}“ ist nicht freigegeben; dieses Deployment verteilt nur freigegebene Pakete.</value>
   </data>
   <data name="The package &quot;{0}&quot; was changed after the deployment started and is not approved again." xml:space="preserve">
     <value>Das Paket „{0}“ wurde nach dem Start der Verteilung geändert und ist nicht wieder freigegeben.</value>

@@ -434,8 +434,15 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await PackageService.SetDependenciesAsync(Id, [.. _package!.Dependencies.Where(d => d.Id != dependency.Id).Select(d => d.RequiredPackageId)]);
-        await Audit.LogAsync(L["Package prerequisite removed"], $"{_package.Name}: {dependency.RequiredPackage?.Name}");
+        try
+        {
+            await PackageService.SetDependenciesAsync(Id, [.. _package!.Dependencies.Where(d => d.Id != dependency.Id).Select(d => d.RequiredPackageId)]);
+            await Audit.LogAsync(L["Package prerequisite removed"], $"{_package.Name}: {dependency.RequiredPackage?.Name}");
+        }
+        catch (PackageBusyException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         await ReloadAsync();
     }
 
@@ -536,7 +543,15 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await PackageService.SaveDetectionAsync(Id, _detection, _verify);
+        try
+        {
+            await PackageService.SaveDetectionAsync(Id, _detection, _verify);
+        }
+        catch (PackageBusyException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            return;
+        }
         await Audit.LogAsync(L["Package detection changed"], $"{_package!.Name}: {(_detection.IsEmpty ? L["off"] : Display.Detection(_detection))}");
         Snackbar.Add(L["Saved."], Severity.Success);
         await ReloadAsync();
@@ -599,8 +614,15 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await PackageService.MoveStepAsync(Id, step.Id, direction);
-        await Audit.LogAsync(L["Package step moved"], $"{_package!.Name}: {step.Definition.Name}");
+        try
+        {
+            await PackageService.MoveStepAsync(Id, step.Id, direction);
+            await Audit.LogAsync(L["Package step moved"], $"{_package!.Name}: {step.Definition.Name}");
+        }
+        catch (PackageBusyException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         await ReloadAsync();
     }
 
@@ -608,8 +630,15 @@
     {
         if (!await Access.DemandAsync(Permissions.PackagesEdit))
             return;
-        await PackageService.DeleteStepAsync(Id, step.Id);
-        await Audit.LogAsync(L["Package step deleted"], $"{_package!.Name}: {step.Definition.Name}");
+        try
+        {
+            await PackageService.DeleteStepAsync(Id, step.Id);
+            await Audit.LogAsync(L["Package step deleted"], $"{_package!.Name}: {step.Definition.Name}");
+        }
+        catch (PackageBusyException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         await ReloadAsync();
     }
 

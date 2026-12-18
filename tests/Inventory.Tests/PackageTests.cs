@@ -733,8 +733,8 @@ public sealed class PackageTests : IDisposable
 
         await using (await _packages.PinAsync(built.PackageIds, DateTime.UtcNow))
         {
-            // Das Geflecht ändert sich danach: der laufende Job behält trotzdem die gebauten Pakete.
-            await _packages.SetDependenciesAsync(outer.Id, []);
+            // Auch das Geflecht bleibt, solange der Job läuft.
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.SetDependenciesAsync(outer.Id, [inner.Id]));
             var refused = await Assert.ThrowsAsync<PackageBusyException>(() => _packages.ReplaceAsync(inner.Id, draft));
             Assert.Contains("being deployed right now", refused.Message);
             // Auch Dateien nicht: der laufende Job läse sie erst beim Übertragen, mit dem alten Manifest.
@@ -811,6 +811,27 @@ public sealed class PackageTests : IDisposable
         Assert.NotNull(await _packages.GetAsync(package.Id));
         await _packages.DeleteAsync(package.Id);
         Assert.Null(await _packages.GetAsync(package.Id));
+    }
+
+    /// <summary>Schritte, Erkennung und Voraussetzungen eines festgehaltenen Pakets bleiben: eine Fortsetzung nach Neustart setzt beim gemerkten Schritt fort.</summary>
+    [Fact]
+    public async Task Steps_of_a_package_in_a_running_job_are_not_changed()
+    {
+        var package = await _packages.SaveAsync(null, "Setup", null, null);
+        await _packages.SaveStepAsync(package.Id, null, Command("a"), null);
+        await _packages.SaveStepAsync(package.Id, null, Command("b"), null);
+        var steps = (await _packages.GetAsync(package.Id))!.Steps.OrderBy(s => s.Order).ToList();
+        await using (await _packages.PinAsync([package.Id], DateTime.UtcNow))
+        {
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.SaveStepAsync(package.Id, null, Command("c"), null));
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.DeleteStepAsync(package.Id, steps[0].Id));
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.MoveStepAsync(package.Id, steps[0].Id, 1));
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.SaveDetectionAsync(package.Id, new() { FileExists = @"C:\x" }, false));
+            await Assert.ThrowsAsync<PackageBusyException>(() => _packages.SetDependenciesAsync(package.Id, []));
+        }
+        Assert.Equal(["a", "b"], (await _packages.GetAsync(package.Id))!.Steps.OrderBy(s => s.Order).Select(s => s.Definition.Name));
+        await _packages.MoveStepAsync(package.Id, steps[0].Id, 1);
+        Assert.Equal(["b", "a"], (await _packages.GetAsync(package.Id))!.Steps.OrderBy(s => s.Order).Select(s => s.Definition.Name));
     }
 
     /// <summary>Wurde ein Paket seit dem Bauen ersetzt, startet der gebaute Job nicht: der nächste Versuch baut neu.</summary>

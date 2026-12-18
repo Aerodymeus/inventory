@@ -909,6 +909,19 @@ public class PdqImportTests
 
     /// <summary>Eine große Paketbedingung steckt in jedem Schritt: die gespeicherten Schritte zählen zum Budget, nicht nur der Export.</summary>
     [Fact]
+    public void Registry_value_comparisons_require_the_key_and_unknown_modes_are_dropped()
+    {
+        StepConditions? Of(string mode, string valueName) => One(Install(@"$(Repository)\a.msi"),
+            $@"<PackageStepCondition><TypeName>Registry</TypeName><ConditionMode>{mode}</ConditionMode><Hive>HKEY_LOCAL_MACHINE</Hive><Key>SOFTWARE\A</Key><ValueName>{valueName}</ValueName></PackageStepCondition>")
+            .Package.Steps[0].Definition.Conditions;
+        var equals = Of("Equals", "Version")!;
+        Assert.Equal(@"HKLM\SOFTWARE\A", equals.RegistryKeyExists);
+        Assert.Null(equals.RegistryKeyMissing);
+        Assert.Equal(@"HKLM\SOFTWARE\A", Of("DoesNotExist", "")!.RegistryKeyMissing);
+        Assert.Null(Of("Whatever", ""));
+    }
+
+    [Fact]
     public void A_large_package_condition_repeated_in_many_steps_is_refused()
     {
         var condition = $"<PackageStepCondition><TypeName>File</TypeName><FileConditionMode>Exists</FileConditionMode><Directory>C:\\{new string('d', 1 << 20)}</Directory><Filename>a.txt</Filename></PackageStepCondition>";

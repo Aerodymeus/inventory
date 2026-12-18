@@ -639,8 +639,16 @@ public static class PdqImporter
                     break;
                 }
                 var hive = V(condition, "Hive") switch { "HKEY_CLASSES_ROOT" => "HKCR", "HKEY_USERS" => "HKU", _ => "HKLM" };
-                if (mode == "Exists") target.RegistryKeyExists = $"{hive}\\{key}"; else target.RegistryKeyMissing = $"{hive}\\{key}";
-                if (!string.IsNullOrEmpty(V(condition, "ValueName")))
+                var valueName = V(condition, "ValueName");
+                // Ein Wertvergleich setzt den Schlüssel voraus; nur DoesNotExist prüft auf Fehlen.
+                if (mode == "DoesNotExist") target.RegistryKeyMissing = $"{hive}\\{key}";
+                else if (mode == "Exists" || !string.IsNullOrEmpty(valueName)) target.RegistryKeyExists = $"{hive}\\{key}";
+                else
+                {
+                    c.Warn(c.L["\"{0}\": registry condition mode \"{1}\" is unknown and dropped.", title, mode]);
+                    break;
+                }
+                if (!string.IsNullOrEmpty(valueName))
                     c.Warn(c.L["\"{0}\": registry value \"{1}\" is not compared, only the key is checked.", title, V(condition, "ValueName")!]);
                 if (B(condition, "MatchToWow6432"))
                     c.Warn(c.L["\"{0}\": registry condition checks the 64-bit view instead of WOW6432Node.", title]);

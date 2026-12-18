@@ -400,8 +400,8 @@ public sealed class PdqImportService(IDbContextFactory<InventoryDbContext> dbFac
                 }
                 created++;
             }
-            // KeyNotFoundException: das Paket aus der Vorschau wurde inzwischen gelöscht.
-            catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or DbUpdateException or RemoteException or HttpRequestException or IOException)
+            // KeyNotFoundException: das Paket aus der Vorschau wurde inzwischen gelöscht. DbException: z. B. Datenbank belegt beim Beginn der Transaktion.
+            catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or DbUpdateException or System.Data.Common.DbException or RemoteException or HttpRequestException or IOException)
             {
                 errors.Add($"{row.Name}: {e.Message}");
             }

@@ -389,6 +389,12 @@
                 L["{0} created, {1} replaced, {2} from the package library, {3} skipped. The packages taken over from PDQ are not approved yet.", _result.Created, _result.Replaced, _result.FromLibrary, _result.Skipped]
                 + (_result.Changed.Count > 0 ? " " + string.Join(", ", _result.Changed) : ""));
         }
+        catch (Exception e)
+        {
+            // Pakete vor dem Fehler sind schon angelegt: das Audit hält fest, dass ein Import lief, statt die Verbindung wortlos zu beenden.
+            _error = e.Message;
+            await Audit.LogAsync(L["Packages imported from PDQ Deploy"], L["The import stopped with an error: {0}. Packages imported before it are not approved yet.", e.Message]);
+        }
         finally
         {
             _busy = false;
