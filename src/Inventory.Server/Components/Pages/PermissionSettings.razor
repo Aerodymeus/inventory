@@ -7,7 +7,8 @@
 @inject Display Display
 @inject IStringLocalizer<SharedResource> L
 @inject NavigationManager Navigation
-@inject Microsoft.Extensions.Options.IOptions<InventoryOptions> InventoryOptions
+@inject Inventory.Server.Chat.ChatSwitch ChatSwitch
+@implements IDisposable
 
 @* Mindestrolle je Funktion und Weg (Entwurf A + B): Matrix mit „Alle Wege“, Vorschau rechts, Speicherleiste. *@
 
@@ -218,8 +219,22 @@
     protected override async Task OnInitializedAsync()
     {
         _saved = await PermissionService.CurrentAsync();
+        ChatSwitch.Changed += OnChatSwitched;
+        _chatEnabled = await ChatSwitch.IsEnabledAsync();
         Discard();
     }
+
+    // Der KI-Chat ist ausgeschaltet unsichtbar, auch hier: ohne die Zeile "KI-Chat nutzen", auch wenn er in einem anderen
+    // Fenster umgeschaltet wird, während diese Seite offen ist.
+    private bool _chatEnabled;
+
+    private void OnChatSwitched() => _ = InvokeAsync(async () =>
+    {
+        _chatEnabled = await ChatSwitch.IsEnabledAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => ChatSwitch.Changed -= OnChatSwitched;
 
     protected override void OnParametersSet()
     {
@@ -281,8 +296,7 @@
     {
         var search = _search?.Trim();
         return Permissions.All.Where(def =>
-            // Der KI-Chat ist ausgeschaltet unsichtbar, auch hier.
-            (def.Key != Permissions.ChatUse || InventoryOptions.Value.Chat.Enabled)
+            (def.Key != Permissions.ChatUse || _chatEnabled)
             && (!_onlyChanged || DiffersFromDefault(def))
             && (string.IsNullOrEmpty(search)
                 || $"{Display.PermissionArea(def.Area)} {Display.PermissionName(def.Key)} {Display.PermissionDescription(def.Key)} {def.Key}".Contains(search, StringComparison.CurrentCultureIgnoreCase)));
