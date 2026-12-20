@@ -56,6 +56,85 @@ public class DeviceGroupTests
         Assert.DoesNotContain(groups, g => g.Members.Contains(8));
     }
 
+    // Zwei Sophos-Firewalls an einem Standort: ab Werk beide "Sophos XGS SNMP", beide mit den Standardadressen der SSL-VPN- und
+    // internen Schnittstellen (10.81.0.1, 10.255.0.1). Seriennummer und Engine-ID unterscheiden sie.
+    private static NetworkDevice Sophos(int id, string ip, string interfaces, string serial, string engine, string mac)
+    {
+        var device = Device(id, ip, DeviceKind.Firewall, interfaces, mac, serial, "Sophos XGS SNMP");
+        device.SnmpEngineId = engine;
+        return device;
+    }
+
+    private static NetworkDevice[] TwoSophos() =>
+    [
+        Sophos(1, "10.0.1.1", "10.0.1.1/24,10.0.2.254/24,10.0.5.1/24,10.81.0.1/16,10.255.0.1/24", "X1000TEST0001", "80001F8880AA01", "C8:4F:86:00:00:01"),
+        Sophos(2, "10.0.1.254", "10.0.1.254/24,10.0.3.1/24,10.81.0.1/16,10.255.0.1/24", "X0870TEST0002", "80001F8880BB02", "C8:4F:86:00:00:02"),
+        // Weitere Adressen der beiden, nur per Ping gefunden.
+        Device(3, "10.0.3.1", mac: "C8:4F:86:00:00:02"),
+        Device(4, "10.0.2.254", mac: "C8:4F:86:00:00:01"),
+        // Unter der VPN-Adresse antwortet eines der beiden: welches, sagt nichts.
+        Device(5, "10.81.0.1"),
+        // Eine Adresse der ersten, für die die ARP-Tabelle die MAC der zweiten meldet (eine Adresse doppelt in der Tabelle).
+        Device(6, "10.0.5.1", DeviceKind.Router, mac: "C8:4F:86:00:00:02"),
+    ];
+
+    [Fact]
+    public void Two_firewalls_with_the_factory_name_and_the_same_vpn_addresses_stay_two()
+    {
+        var devices = TwoSophos();
+        var groups = DeviceGroups.Build(devices);
+
+        Assert.Equal(2, groups.Count);
+        Assert.Equal([1, 4, 6], groups.Single(g => g.Members.Contains(1)).Members.Order());
+        Assert.Equal([2, 3], groups.Single(g => g.Members.Contains(2)).Members.Order());
+        Assert.DoesNotContain(groups, g => g.Members.Contains(5));
+        // Beide haben die Adressen wirklich; sie verbinden nur nichts.
+        Assert.All(groups, g => Assert.Contains("10.81.0.1", g.Addresses));
+        Assert.Equal(["10.255.0.1", "10.81.0.1"], DeviceGroups.SharedInterfaces(devices).Order());
+        Assert.Null(DeviceGroups.SameBox(devices[0], devices[1]));
+
+        var map = NetworkMapBuilder.Build([], devices, []);
+        Assert.Equal(["d1", "d2"], map.Nodes.Where(n => n.Type == MapNodeType.Router).Select(n => n.Id).Order());
+        Assert.DoesNotContain(map.Nodes, n => n.Type == MapNodeType.Gateway);
+        Assert.DoesNotContain(map.Nodes, n => n.Type == MapNodeType.Router && n.Detail!.Contains("10.81.0.1"));
+        // Das Gerät unter der VPN-Adresse steht für sich, als Gerät in seinem Netz.
+        Assert.Equal(MapNodeType.Device, map.Nodes.Single(n => n.Id == "d5").Type);
+    }
+
+    [Fact]
+    public void Only_the_hand_merges_devices_with_different_serial_numbers()
+    {
+        // Ein Cluster aus zwei Geräten soll ein Knoten sein: Das geht nur von Hand, dann aber gegen die Belege.
+        var two = TwoSophos()[..2];
+        var group = Assert.Single(DeviceGroups.Build(two, [["10.0.1.1", "10.0.1.254"]]));
+        Assert.Equal([1, 2], group.Members.Order());
+        Assert.Equal([SameDeviceReason.Manual], group.Reasons);
+        var map = NetworkMapBuilder.Build([], two, [], gatewayGroups: [["10.0.1.1", "10.0.1.254"]]);
+        Assert.Single(map.Nodes, n => n.Type == MapNodeType.Router);
+
+        // Dieselbe Seriennummer wiegt schwerer als eine Engine-ID, die sich seit dem letzten Scan geändert hat.
+        var before = new NetworkDevice { Id = 7, IpAddress = "10.0.7.1", DetectedKind = DeviceKind.Router, SerialNumber = "SN-0007", SnmpEngineId = "8000000701" };
+        var after = new NetworkDevice { Id = 8, IpAddress = "10.0.8.1", DetectedKind = DeviceKind.Router, SerialNumber = "sn-0007 ", SnmpEngineId = "8000000702" };
+        Assert.Equal(SameDeviceReason.SerialNumber, DeviceGroups.SameBox(before, after));
+        // Eine dritte Adresse ohne Seriennummer mit der neuen Engine-ID ist dasselbe Gerät, obwohl sie sich von der alten
+        // unterscheidet: Die Gruppe kennt beide Engine-IDs.
+        var third = new NetworkDevice { Id = 9, IpAddress = "10.0.9.1", DetectedKind = DeviceKind.Router, SnmpEngineId = "8000000702" };
+        Assert.True(DeviceGroups.Different(before, third));
+        Assert.Equal([7, 8, 9], Assert.Single(DeviceGroups.Build([before, after, third])).Members.Order());
+
+        // Ohne Seriennummer unterscheidet die Engine-ID.
+        before.SerialNumber = null;
+        Assert.True(DeviceGroups.Different(before, after));
+
+        // Die Engine-ID eines Geräts ohne Seriennummer bleibt der Gruppe erhalten, in die es über die MAC kommt: Ein Gerät mit
+        // einer anderen Engine-ID und derselben MAC gehört nicht dazu.
+        var mac = "02:00:00:00:00:0A";
+        var serialOnly = new NetworkDevice { Id = 10, IpAddress = "10.0.10.1", DetectedKind = DeviceKind.Router, MacAddress = mac, SerialNumber = "SN-0010" };
+        var engineOnly = new NetworkDevice { Id = 11, IpAddress = "10.0.10.2", DetectedKind = DeviceKind.Router, MacAddress = mac, SnmpEngineId = "8000000A01" };
+        var other = new NetworkDevice { Id = 12, IpAddress = "10.0.10.3", DetectedKind = DeviceKind.Router, MacAddress = mac, SnmpEngineId = "8000000A02" };
+        Assert.Equal([10, 11], Assert.Single(DeviceGroups.Build([serialOnly, engineOnly, other])).Members.Order());
+    }
+
     [Fact]
     public void Addresses_merged_by_hand_join_devices_of_any_kind()
     {
